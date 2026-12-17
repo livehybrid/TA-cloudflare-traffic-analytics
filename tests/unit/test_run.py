@@ -204,8 +204,9 @@ def test_token_never_logged(mock, logger, captured):
     # Positive controls: the token was sent and accepted, and the broken zone's
     # error (which echoes the Authorization header) reached the log, redacted.
     assert all(r["auth_ok"] for r in mock.requests())
-    assert "broken.example" in text and cc.Redactor.MASK in text
+    assert "broken.example" in text and "authorised by" in text
     assert TOKEN not in text
+    assert cc.Redactor.MASK in text
 
 
 def test_token_not_in_logged_errors_from_any_zone(mock, logger, captured):
