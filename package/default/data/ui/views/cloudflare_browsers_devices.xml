@@ -1,0 +1,170 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: browsers and devices</label>
+<description>Browsers from page views (exact); device types from Cloudflare's sampled data.</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: browsers and devices",
+ "description": "Browsers from page views (exact); device types from Cloudflare's sampled data.",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` dimension=total | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_browsers": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=browser | stats sum(page_views) as \"Page views\" by value | sort - \"Page views\" | head 10 | rename value as Browser",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_devices": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=device | stats sum(requests) as \"Requests (sampled)\" by value | rename value as Device",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_dev_t": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=device | timechart span=1h sum(requests) by value",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "v_note": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "Browsers come from Cloudflare's exact hourly page views. **Device types are sampled**: Cloudflare estimates them from a sample of requests, so treat them as proportions."
+   }
+  },
+  "browsers": {
+   "type": "splunk.bar",
+   "dataSources": {
+    "primary": "ds_browsers"
+   },
+   "title": "Page views by browser (top 10)"
+  },
+  "devices": {
+   "type": "splunk.pie",
+   "dataSources": {
+    "primary": "ds_devices"
+   },
+   "title": "Requests by device type (sampled)"
+  },
+  "dev_t": {
+   "type": "splunk.column",
+   "dataSources": {
+    "primary": "ds_dev_t"
+   },
+   "title": "Requests an hour by device type (sampled)",
+   "options": {
+    "stackMode": "stacked"
+   }
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 770,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "v_note",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 70
+    }
+   },
+   {
+    "item": "browsers",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 70,
+     "w": 720,
+     "h": 380
+    }
+   },
+   {
+    "item": "devices",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 70,
+     "w": 720,
+     "h": 380
+    }
+   },
+   {
+    "item": "dev_t",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 450,
+     "w": 1440,
+     "h": 320
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

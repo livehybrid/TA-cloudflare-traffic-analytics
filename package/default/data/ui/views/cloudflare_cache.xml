@@ -1,0 +1,151 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: cache</label>
+<description>How much traffic Cloudflare served from its cache.</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: cache",
+ "description": "How much traffic Cloudflare served from its cache.",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` dimension=total | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_ratio": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | timechart span=1h sum(cached_requests) as c sum(requests) as r sum(cached_bytes) as cb sum(bytes) as b | eval \"Cached requests %\"=round(100*c/r,1), \"Cached bytes %\"=round(100*cb/b,1) | fields _time \"Cached requests %\" \"Cached bytes %\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_by_site": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | stats sum(cached_requests) as c sum(requests) as r sum(cached_bytes) as cb sum(bytes) as b by site | eval \"Cached requests %\"=round(100*c/r,1), \"Cached bytes %\"=round(100*cb/b,1), \"Data served (MB)\"=round(b/1000000,1) | table site \"Cached requests %\" \"Cached bytes %\" \"Data served (MB)\" | rename site as Site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_site_bar": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | stats sum(cached_requests) as c sum(requests) as r by site | eval \"Cached requests %\"=round(100*c/r,1) | fields site \"Cached requests %\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "ratio": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_ratio"
+   },
+   "title": "Served from cache an hour (%)"
+  },
+  "by_site": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_by_site"
+   },
+   "title": "By site"
+  },
+  "site_bar": {
+   "type": "splunk.bar",
+   "dataSources": {
+    "primary": "ds_site_bar"
+   },
+   "title": "Cached requests by site (%)"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 680,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "ratio",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 320
+    }
+   },
+   {
+    "item": "by_site",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 320,
+     "w": 720,
+     "h": 360
+    }
+   },
+   {
+    "item": "site_bar",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 320,
+     "w": 720,
+     "h": 360
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

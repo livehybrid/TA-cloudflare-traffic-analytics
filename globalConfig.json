@@ -1,0 +1,268 @@
+{
+    "pages": {
+        "configuration": {
+            "tabs": [
+                {
+                    "name": "account",
+                    "title": "Account",
+                    "restHandlerModule": "cloudflare_account_handler",
+                    "restHandlerClass": "CloudflareAccountHandler",
+                    "table": {
+                        "actions": [
+                            "edit",
+                            "delete",
+                            "clone"
+                        ],
+                        "header": [
+                            {
+                                "label": "Name",
+                                "field": "name"
+                            }
+                        ]
+                    },
+                    "entity": [
+                        {
+                            "type": "text",
+                            "label": "Name",
+                            "field": "name",
+                            "help": "A name for this Cloudflare API token.",
+                            "required": true,
+                            "validators": [
+                                {
+                                    "type": "string",
+                                    "errorMsg": "Length of the name should be between 1 and 50.",
+                                    "minLength": 1,
+                                    "maxLength": 50
+                                },
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Name must begin with a letter and contain only letters, digits, hyphens and underscores.",
+                                    "pattern": "^[a-zA-Z][\\w-]*$"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "text",
+                            "label": "API token",
+                            "field": "api_token",
+                            "help": "A Cloudflare API token with the permission Zone > Analytics > Read only, limited to the zones you want. It is checked with Cloudflare when you save.",
+                            "required": true,
+                            "encrypted": true,
+                            "validators": [
+                                {
+                                    "type": "string",
+                                    "errorMsg": "The API token should be between 20 and 200 characters.",
+                                    "minLength": 20,
+                                    "maxLength": 200
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "loggingTab"
+                }
+            ],
+            "title": "Configuration",
+            "description": "Set up your Cloudflare API tokens and the add-on's logging."
+        },
+        "inputs": {
+            "title": "Inputs",
+            "description": "Hourly aggregate traffic analytics for your Cloudflare zones.",
+            "table": {
+                "actions": [
+                    "edit",
+                    "delete",
+                    "clone",
+                    "search"
+                ],
+                "header": [
+                    {
+                        "label": "Name",
+                        "field": "name"
+                    },
+                    {
+                        "label": "Account",
+                        "field": "account"
+                    },
+                    {
+                        "label": "Zones",
+                        "field": "zones"
+                    },
+                    {
+                        "label": "Interval",
+                        "field": "interval"
+                    },
+                    {
+                        "label": "Index",
+                        "field": "index"
+                    },
+                    {
+                        "label": "Status",
+                        "field": "disabled"
+                    }
+                ],
+                "moreInfo": [
+                    {
+                        "label": "Name",
+                        "field": "name"
+                    },
+                    {
+                        "label": "Account",
+                        "field": "account"
+                    },
+                    {
+                        "label": "Zones",
+                        "field": "zones"
+                    },
+                    {
+                        "label": "Device types (sampled)",
+                        "field": "include_device",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Interval",
+                        "field": "interval"
+                    },
+                    {
+                        "label": "Index",
+                        "field": "index"
+                    },
+                    {
+                        "label": "Status",
+                        "field": "disabled",
+                        "mapping": {
+                            "true": "Disabled",
+                            "false": "Enabled"
+                        }
+                    }
+                ]
+            },
+            "services": [
+                {
+                    "name": "cloudflare_traffic",
+                    "title": "Cloudflare traffic analytics",
+                    "inputHelperModule": "cloudflare_traffic_helper",
+                    "entity": [
+                        {
+                            "type": "text",
+                            "label": "Name",
+                            "field": "name",
+                            "help": "A unique name for the input.",
+                            "required": true,
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Input name must begin with a letter and contain only letters, digits and underscores.",
+                                    "pattern": "^[a-zA-Z]\\w*$"
+                                },
+                                {
+                                    "type": "string",
+                                    "errorMsg": "Length of the input name should be between 1 and 100.",
+                                    "minLength": 1,
+                                    "maxLength": 100
+                                }
+                            ]
+                        },
+                        {
+                            "type": "singleSelect",
+                            "label": "Account",
+                            "field": "account",
+                            "help": "The Cloudflare API token to use.",
+                            "required": true,
+                            "options": {
+                                "referenceName": "account"
+                            }
+                        },
+                        {
+                            "type": "text",
+                            "label": "Zones",
+                            "field": "zones",
+                            "help": "Zone names separated by commas, for example example.com, example.org. Use * for every zone the token can see.",
+                            "required": true,
+                            "defaultValue": "*",
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Enter * or zone names (letters, digits, dots and hyphens) separated by commas.",
+                                    "pattern": "^\\s*(\\*|[A-Za-z0-9][A-Za-z0-9.-]*(\\s*,\\s*[A-Za-z0-9][A-Za-z0-9.-]*)*)\\s*$"
+                                },
+                                {
+                                    "type": "string",
+                                    "errorMsg": "The zone list should be at most 4000 characters.",
+                                    "minLength": 1,
+                                    "maxLength": 4000
+                                }
+                            ]
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Device types (sampled)",
+                            "field": "include_device",
+                            "help": "Also collect requests by device type. Cloudflare gives these as a sampled estimate.",
+                            "defaultValue": 1
+                        },
+                        {
+                            "type": "text",
+                            "label": "Interval",
+                            "field": "interval",
+                            "help": "Seconds between runs. Each run writes the hours that have closed since the last one.",
+                            "required": true,
+                            "defaultValue": "3600",
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "errorMsg": "Interval must be a whole number of seconds.",
+                                    "pattern": "^\\d+$"
+                                },
+                                {
+                                    "type": "number",
+                                    "errorMsg": "Interval must be between 10 and 86400 seconds.",
+                                    "range": [
+                                        10,
+                                        86400
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "singleSelect",
+                            "label": "Index",
+                            "field": "index",
+                            "required": true,
+                            "defaultValue": "default",
+                            "options": {
+                                "endpointUrl": "data/indexes",
+                                "denyList": "^_.*$",
+                                "createSearchChoice": true
+                            },
+                            "validators": [
+                                {
+                                    "type": "string",
+                                    "errorMsg": "Length of the index name should be between 1 and 80.",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    },
+    "meta": {
+        "name": "TA-cloudflare-traffic-analytics",
+        "restRoot": "ta_cloudflare_traffic_analytics",
+        "version": "0.1.0",
+        "displayName": "Cloudflare Traffic Analytics Add-on for Splunk",
+        "schemaVersion": "0.0.10",
+        "supportedPythonVersion": [
+            "3.13"
+        ]
+    }
+}

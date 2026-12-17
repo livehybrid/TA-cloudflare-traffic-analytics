@@ -1,0 +1,15 @@
+<nav search_view="search" color="#F38020">
+  <view name="cloudflare_overview" default="true"/>
+  <collection label="Dashboards">
+    <view name="cloudflare_overview"/>
+    <view name="cloudflare_traffic_over_time"/>
+    <view name="cloudflare_countries"/>
+    <view name="cloudflare_status_errors"/>
+    <view name="cloudflare_threats"/>
+    <view name="cloudflare_browsers_devices"/>
+    <view name="cloudflare_cache"/>
+  </collection>
+  <view name="inputs"/>
+  <view name="configuration"/>
+  <view name="search"/>
+</nav>

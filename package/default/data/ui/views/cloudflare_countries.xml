@@ -1,0 +1,169 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: countries</label>
+<description>Requests by visitor country (Cloudflare's exact hourly country counts).</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: countries",
+ "description": "Requests by visitor country (Cloudflare's exact hourly country counts).",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` dimension=total | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_map": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=country | stats sum(requests) as requests by value | lookup cloudflare_country_iso2 code AS value OUTPUT country | eval country=coalesce(country, value) | stats sum(requests) as requests by country | geom geo_countries featureIdField=country",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_top": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=country | stats sum(requests) as requests by value | lookup cloudflare_country_iso2 code AS value OUTPUT country | eval country=coalesce(country, value) | stats sum(requests) as Requests by country | sort - Requests | head 25 | rename country as Country",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_trend": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=country | lookup cloudflare_country_iso2 code AS value OUTPUT country | eval country=coalesce(country, value) | timechart span=1h limit=5 useother=true sum(requests) by country",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "map": {
+   "type": "splunk.map",
+   "dataSources": {
+    "primary": "ds_map"
+   },
+   "title": "Requests by country",
+   "options": {
+    "center": [
+     20,
+     0
+    ],
+    "zoom": 1,
+    "layers": [
+     {
+      "type": "choropleth",
+      "source": "geo://default/world",
+      "areaIds": "> primary | seriesByName('country')",
+      "areaValues": "> primary | seriesByName('requests')",
+      "choroplethOpacity": 0.7,
+      "choroplethEmptyAreaColor": "#E1E6EB",
+      "tooltipHeaderField": "> primary | seriesByName('country')"
+     }
+    ]
+   }
+  },
+  "top": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_top"
+   },
+   "title": "Top countries"
+  },
+  "trend": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_trend"
+   },
+   "title": "Requests an hour, top 5 countries"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 940,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "map",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 520
+    }
+   },
+   {
+    "item": "top",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 520,
+     "w": 720,
+     "h": 420
+    }
+   },
+   {
+    "item": "trend",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 520,
+     "w": 720,
+     "h": 420
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

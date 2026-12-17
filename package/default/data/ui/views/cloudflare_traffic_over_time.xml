@@ -1,0 +1,167 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: over time</label>
+<description>Requests, page views and unique visitors an hour.</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: over time",
+ "description": "Requests, page views and unique visitors an hour.",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` dimension=total | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_h_req": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | timechart span=1h sum(requests) by site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_h_pv": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | timechart span=1h sum(page_views) by site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_h_uv": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | timechart span=1h max(unique_visitors) by site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "v_note": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "**Unique visitors are counted per hour** by Cloudflare. The same visitor in two hours counts twice, so do not add hours together for a daily or weekly figure."
+   }
+  },
+  "h_req": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_h_req"
+   },
+   "title": "Requests an hour"
+  },
+  "h_pv": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_h_pv"
+   },
+   "title": "Page views an hour"
+  },
+  "h_uv": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_h_uv"
+   },
+   "title": "Unique visitors an hour (not additive across hours)"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 1030,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "v_note",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 70
+    }
+   },
+   {
+    "item": "h_req",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 70,
+     "w": 1440,
+     "h": 320
+    }
+   },
+   {
+    "item": "h_pv",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 390,
+     "w": 1440,
+     "h": 320
+    }
+   },
+   {
+    "item": "h_uv",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 710,
+     "w": 1440,
+     "h": 320
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>
