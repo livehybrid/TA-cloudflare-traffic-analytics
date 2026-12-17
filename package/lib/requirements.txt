@@ -1,0 +1,15 @@
+#
+# Runtime dependencies vendored into package/lib/ by ucc-gen at build time.
+#
+# Every supported Splunk (10.4+) runs the add-on on Python 3.13 (python.required)
+# and CI builds on 3.13, so pip vendors 3.13 libraries. The add-on's own code
+# stays Python 3.9 compatible (the unit job runs it on 3.9 too).
+#   - splunktaucclib >= 8.2.0 : floor required by the current ucc-gen; the generated
+#     REST handlers use it.
+#   - solnlib >= 5.5.0 : conf_manager.get_log_level and the KV store checkpointer.
+#
+splunktaucclib>=8.2.0
+solnlib>=5.5.0
+splunk-sdk>=3.0.1
+requests>=2.32.0
+certifi>=2026.11.20  # drops emSign ECC Root CA - G3 (eMudhra intermediate CA key compromise, Oct 2026)
