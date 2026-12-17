@@ -1,10 +1,14 @@
 name: Splunk App CI/CD
+# Hosted minutes are capped. The full matrix (AppInspect, Splunk integration, Playwright) runs on pull
+# requests, main, tags, the weekly schedule and manual dispatch; a push to any other branch runs unit
+# and package only. Every job has a timeout: on 17 Dec 2026 two hung jobs ran to GitHub's 6 h limit.
 on:
   push:
     branches:
       - "**"
     tags:
       - "v*.*.*"
+  pull_request: {}
   workflow_dispatch: {}
   schedule:
     # Weekly: the full suite on main, plus the real-API canary.
@@ -26,20 +30,43 @@ concurrency:
 jobs:
   # The Splunk versions CI tests and Splunkbase lists come from one file in
   # livehybrid/deploy-splunk-app-action (splunk-versions.json).
-  splunk-versions:
+  # One setup job: the Splunk versions, whether the Splunkbase secrets are set, and whether this
+  # run gets the full matrix (not on a plain branch push).
+  setup:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.v.outputs.matrix }}
       newest: ${{ steps.v.outputs.newest }}
       runners: ${{ steps.v.outputs.runners }}
+      secrets: ${{ steps.s.outputs.present }}
+      full: ${{ steps.f.outputs.full }}
     steps:
       - id: v
         uses: livehybrid/deploy-splunk-app-action/splunk-versions@v1
+      - id: s
+        # The hosted AppInspect API needs Splunkbase credentials; without them quality-appinspect-api skips.
+        env:
+          U: ${{ secrets.SPLUNKBASE_USERNAME }}
+          P: ${{ secrets.SPLUNKBASE_PASSWORD }}
+        run: |
+          if [ -n "$U" ] && [ -n "$P" ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::Splunkbase secrets not set: quality-appinspect-api skips"; fi
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          MAIN: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$EVENT" != "push" ] || [ "$REF" = "$MAIN" ] || [[ "$REF" == refs/tags/* ]]; then full=true; else full=false; fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          [ "$full" = true ] || echo "::notice::Branch push: unit and package only. Open a pull request for the full matrix."
 
   unit:
     name: unit (python ${{ matrix.python }})
     # The add-on runs on 3.13 (python.required); its own code stays 3.9 compatible.
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +83,7 @@ jobs:
 
   package:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Package app
         # Builds on Python 3.13 (the runtime on every supported Splunk), so lib/
@@ -67,7 +95,9 @@ jobs:
 
   appinspect:
     name: quality-appinspect
-    needs: package
+    needs: [package, setup]
+    # A job that calls a reusable workflow cannot set timeout-minutes; the action's workflows set their own.
+    if: needs.setup.outputs.full == 'true'
     uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-cli.yml@v1
     with:
       tags: "cloud,future,private_victoria"
@@ -75,28 +105,10 @@ jobs:
     secrets:
       token: "${{ secrets.GITHUB_TOKEN }}"
 
-  splunkbase-secrets:
-    # The hosted AppInspect API needs Splunkbase credentials, which this repo
-    # does not have yet. Without them quality-appinspect-api skips instead of
-    # failing; once SPLUNKBASE_USERNAME and SPLUNKBASE_PASSWORD are added it runs.
-    runs-on: ubuntu-24.04
-    outputs:
-      present: ${{ steps.s.outputs.present }}
-    steps:
-      - id: s
-        env:
-          U: ${{ secrets.SPLUNKBASE_USERNAME }}
-          P: ${{ secrets.SPLUNKBASE_PASSWORD }}
-        run: |
-          if [ -n "$U" ] && [ -n "$P" ]; then echo "present=true" >> "$GITHUB_OUTPUT"
-          else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::Splunkbase secrets not set: quality-appinspect-api skips"; fi
-
   quality-appinspect-api:
     name: quality-appinspect-api
-    needs:
-      - appinspect
-      - splunkbase-secrets
-    if: needs.splunkbase-secrets.outputs.present == 'true'
+    needs: [appinspect, setup]
+    if: needs.setup.outputs.full == 'true' && needs.setup.outputs.secrets == 'true'
     uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-api.yml@v1
     with:
       runs-on: ubuntu-24.04
@@ -106,17 +118,19 @@ jobs:
 
   integration-test:
     name: integration-test (splunk-docker)
-    needs: [package, splunk-versions]
+    needs: [package, setup]
     # Dependabot actors get no egress or secrets. CLI AppInspect still covers Dependabot PRs.
-    if: github.actor != 'dependabot[bot]'
+    if: github.actor != 'dependabot[bot]' && needs.setup.outputs.full == 'true'
     # The runner each Splunk version needs (10.4's MongoDB KV store does not
     # start on the ubuntu-24.04 kernel).
-    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
+    runs-on: ${{ fromJSON(needs.setup.outputs.runners)[matrix.splunk] }}
+    # About 10 to 14 min normally.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         # The supported floor and the newest Splunk (shared splunk-versions.json).
-        splunk: ${{ fromJSON(needs.splunk-versions.outputs.matrix) }}
+        splunk: ${{ fromJSON(needs.setup.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - name: Free runner disk
@@ -224,8 +238,9 @@ jobs:
           (github.event_name == 'schedule' ||
            github.event_name == 'workflow_dispatch' ||
            github.ref == 'refs/heads/main') }}
-    needs: splunk-versions
+    needs: setup
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     continue-on-error: true
     steps:
       - name: Is the 1Password service account available?
@@ -282,7 +297,7 @@ jobs:
         if: steps.op.outputs.run == 'true'
         uses: livehybrid/deploy-splunk-app-action/splunk-docker/start@v1
         with:
-          version: ${{ needs.splunk-versions.outputs.newest }}
+          version: ${{ needs.setup.outputs.newest }}
           app-dir: stage/TA-cloudflare-traffic-analytics
           app-dir-mode: "777"
           kvstore: require
