@@ -139,3 +139,36 @@ def test_path_host_and_referer_only_in_their_own_sets(received):
             assert not re.search(r"Path|Host|referer", q), q[:200]
         if "clientRequestHTTPHost" in q:
             assert about_paths
+
+
+# Cloudflare refuses a dataset query that asks for more than 30 fields ("number of fields can't be more
+# than 30"): seen on .222 for rumWebVitalsEventsAdaptiveGroups in 1.1.1. Counted from the query text the
+# mock received, by a parser of its own (not from the modules' field lists).
+MAX_FIELDS = 30
+
+
+def dataset_fields(query):
+    """{dataset node: number of leaf fields selected under it} for every *Groups node in a query."""
+    q = re.sub(r"\([^()]*(\([^()]*\)[^()]*)*\)", "", query)  # drop arguments, one level of nesting
+    out = {}
+    for m in re.finditer(r"(\w+Groups)\s*\{", q):
+        depth, i = 1, m.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(q[i], 0)
+            i += 1
+        body = q[m.end():i - 1]
+        out[m.group(1)] = len(re.findall(r"\b\w+\b(?!\s*\{)", body))
+    return out
+
+
+def test_field_counter_counts():
+    assert dataset_fields("{x{aGroups(limit:1, f:{a:1}){count sum{v w} dimensions{d}}}}") == {"aGroups": 4}
+
+
+def test_no_dataset_query_asks_for_more_than_30_fields(received):
+    counts = {}
+    for q in received:
+        for node, n in dataset_fields(q).items():
+            counts[node] = max(counts.get(node, 0), n)
+    assert cd.RUM_VITALS in counts and cd.RUM_PERFORMANCE in counts  # positive control: the RUM sets ran
+    assert {k: v for k, v in counts.items() if v > MAX_FIELDS} == {}, counts

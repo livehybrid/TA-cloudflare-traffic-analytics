@@ -337,7 +337,7 @@ def new_dashboards():
                       "they are averaged by sample count (*merged*=true). Times are in milliseconds."), {})],
                   [line("vitals_t", "Core Web Vitals, 75th percentile (ms)",
                         vit + " path=\"(all)\" | timechart avg(largestContentfulPaintP75) as LCP "
-                              "avg(interactionToNextPaintP75) as INP avg(firstInputDelayP75) as FID", h=300),
+                              "avg(interactionToNextPaintP75) as INP", h=300),
                    line("cls_t", "Cumulative Layout Shift, 75th percentile",
                         vit + " path=\"(all)\" | timechart avg(cumulativeLayoutShiftP75) as CLS", h=300)],
                   [one("shares", 420, viz("splunk.table", "Good, needs improvement and poor by page (%)", None),
