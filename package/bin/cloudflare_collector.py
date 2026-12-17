@@ -227,7 +227,7 @@ def parse_zones(text):
 def checkpoint_key(input_name, site):
     """KV store key for one input and zone, with no '/' in it.
 
-    Splunk 10.6.0.5 answers 404 when a KV store document whose _key contains
+    A Splunk 10.6 maintenance release answers 404 when a KV store document whose _key contains
     '://' is read by id (the write succeeds), so a key built from the input
     name 'cloudflare_traffic://x' would be saved and never read back.
     """

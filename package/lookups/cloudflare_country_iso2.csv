@@ -13,7 +13,7 @@ AS,American Samoa
 AT,Austria
 AU,Australia
 AW,Aruba
-AX,Åland Islands
+AX,Åland
 AZ,Azerbaijan
 BA,Bosnia and Herzegovina
 BB,Barbados
@@ -24,9 +24,9 @@ BG,Bulgaria
 BH,Bahrain
 BI,Burundi
 BJ,Benin
-BL,Saint Barthélemy
+BL,Saint-Barthélemy
 BM,Bermuda
-BN,Brunei Darussalam
+BN,Brunei
 BO,Bolivia
 BQ,"Bonaire, Sint Eustatius and Saba"
 BR,Brazil
@@ -38,11 +38,11 @@ BY,Belarus
 BZ,Belize
 CA,Canada
 CC,Cocos (Keeling) Islands
-CD,"Congo, The Democratic Republic of the"
+CD,Congo
 CF,Central African Republic
-CG,Congo
+CG,Republic of the Congo
 CH,Switzerland
-CI,Côte d'Ivoire
+CI,Ivory Coast
 CK,Cook Islands
 CL,Chile
 CM,Cameroon
@@ -50,11 +50,11 @@ CN,China
 CO,Colombia
 CR,Costa Rica
 CU,Cuba
-CV,Cabo Verde
+CV,Cape Verde
 CW,Curaçao
 CX,Christmas Island
 CY,Cyprus
-CZ,Czechia
+CZ,Czech Republic
 DE,Germany
 DJ,Djibouti
 DK,Denmark
@@ -70,8 +70,8 @@ ES,Spain
 ET,Ethiopia
 FI,Finland
 FJ,Fiji
-FK,Falkland Islands (Malvinas)
-FM,"Micronesia, Federated States of"
+FK,Falkland Islands
+FM,Federated States of Micronesia
 FO,Faroe Islands
 FR,France
 GA,Gabon
@@ -111,7 +111,7 @@ IS,Iceland
 IT,Italy
 JE,Jersey
 JM,Jamaica
-JO,Jordan
+JO,Hashemite Kingdom of Jordan
 JP,Japan
 KE,Kenya
 KG,Kyrgyzstan
@@ -120,7 +120,7 @@ KI,Kiribati
 KM,Comoros
 KN,Saint Kitts and Nevis
 KP,North Korea
-KR,South Korea
+KR,Republic of Korea
 KW,Kuwait
 KY,Cayman Islands
 KZ,Kazakhstan
@@ -131,20 +131,20 @@ LI,Liechtenstein
 LK,Sri Lanka
 LR,Liberia
 LS,Lesotho
-LT,Lithuania
+LT,Republic of Lithuania
 LU,Luxembourg
 LV,Latvia
 LY,Libya
 MA,Morocco
 MC,Monaco
-MD,Moldova
+MD,Republic of Moldova
 ME,Montenegro
-MF,Saint Martin (French part)
+MF,Saint Martin
 MG,Madagascar
 MH,Marshall Islands
-MK,North Macedonia
+MK,Macedonia
 ML,Mali
-MM,Myanmar
+MM,Myanmar [Burma]
 MN,Mongolia
 MO,Macao
 MP,Northern Mariana Islands
@@ -179,9 +179,9 @@ PH,Philippines
 PK,Pakistan
 PL,Poland
 PM,Saint Pierre and Miquelon
-PN,Pitcairn
+PN,Pitcairn Islands
 PR,Puerto Rico
-PS,"Palestine, State of"
+PS,Palestine
 PT,Portugal
 PW,Palau
 PY,Paraguay
@@ -189,7 +189,7 @@ QA,Qatar
 RE,Réunion
 RO,Romania
 RS,Serbia
-RU,Russian Federation
+RU,Russia
 RW,Rwanda
 SA,Saudi Arabia
 SB,Solomon Islands
@@ -197,22 +197,22 @@ SC,Seychelles
 SD,Sudan
 SE,Sweden
 SG,Singapore
-SH,"Saint Helena, Ascension and Tristan da Cunha"
+SH,Saint Helena
 SI,Slovenia
 SJ,Svalbard and Jan Mayen
-SK,Slovakia
+SK,Slovak Republic
 SL,Sierra Leone
 SM,San Marino
 SN,Senegal
 SO,Somalia
 SR,Suriname
 SS,South Sudan
-ST,Sao Tome and Principe
+ST,São Tomé and Príncipe
 SV,El Salvador
-SX,Sint Maarten (Dutch part)
+SX,Sint Maarten
 SY,Syria
-SZ,Eswatini
-T1,Tor
+SZ,Swaziland
+T1,Tor network
 TC,Turks and Caicos Islands
 TD,Chad
 TF,French Southern Territories
@@ -220,26 +220,26 @@ TG,Togo
 TH,Thailand
 TJ,Tajikistan
 TK,Tokelau
-TL,Timor-Leste
+TL,East Timor
 TM,Turkmenistan
 TN,Tunisia
 TO,Tonga
-TR,Türkiye
+TR,Turkey
 TT,Trinidad and Tobago
 TV,Tuvalu
 TW,Taiwan
 TZ,Tanzania
 UA,Ukraine
 UG,Uganda
-UM,United States Minor Outlying Islands
+UM,U.S. Minor Outlying Islands
 US,United States
 UY,Uruguay
 UZ,Uzbekistan
-VA,Holy See (Vatican City State)
+VA,Vatican City
 VC,Saint Vincent and the Grenadines
 VE,Venezuela
-VG,"Virgin Islands, British"
-VI,"Virgin Islands, U.S."
+VG,British Virgin Islands
+VI,U.S. Virgin Islands
 VN,Vietnam
 VU,Vanuatu
 WF,Wallis and Futuna
