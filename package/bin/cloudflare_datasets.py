@@ -205,7 +205,9 @@ def path_totals_query(granularity):
 
 
 def path_events(site, granularity, groups, totals, n, include=None, exclude=None, include_host=False):
-    """One event per period and sanitised path (and host), the top n by requests, the rest as (other)."""
+    """One event per period and sanitised path (and hostname), the top n by requests, the rest as (other).
+
+    The field is "hostname", never "host": a JSON "host" would collide with Splunk's own host field."""
     pdim = GRANULARITY[granularity][0]
     per_period = {}
     for g in groups:
@@ -216,7 +218,7 @@ def path_events(site, granularity, groups, totals, n, include=None, exclude=None
             clean = OTHER
         host = str(d.get("clientRequestHTTPHost") or "") if include_host else ""
         rows = per_period.setdefault(period, {})
-        r = rows.setdefault((host, clean), {"path": clean, "host": host, "requests": 0, "visits": 0, "bytes": 0,
+        r = rows.setdefault((host, clean), {"path": clean, "hostname": host, "requests": 0, "visits": 0, "bytes": 0,
                                               "status_1xx": 0, "status_2xx": 0, "status_3xx": 0,
                                               "status_4xx": 0, "status_5xx": 0})
         c = g.get("count") or 0
@@ -236,20 +238,20 @@ def path_events(site, granularity, groups, totals, n, include=None, exclude=None
     for period in sorted(set(per_period) | set(tot)):
         rows = [dict(r) for r in per_period.get(period, {}).values()]
         for r in rows:
-            r["path_key"] = "%s%s" % (r["host"], r["path"])
+            r["path_key"] = "%s%s" % (r["hostname"], r["path"])
         kept = top_n(rows, n, label="path_key", numeric=numeric, totals=tot.get(period))
         for r in kept:
             e = base_event(site, period, granularity, "paths")
             if r["path_key"] == OTHER:
                 e.update(path=OTHER)
                 if include_host:
-                    e["host"] = ""
+                    e["hostname"] = ""
             else:
                 e.update(path=r["path"])
                 if include_host:
-                    e["host"] = r["host"]
+                    e["hostname"] = r["hostname"]
             e.update((k, r.get(k, 0)) for k in numeric)
-            e["id"] = event_id(site, "paths", granularity, period, e.get("host", ""), e["path"])
+            e["id"] = event_id(site, "paths", granularity, period, e.get("hostname", ""), e["path"])
             out.append(e)
     return out
 

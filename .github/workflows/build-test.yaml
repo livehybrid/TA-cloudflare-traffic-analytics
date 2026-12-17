@@ -273,6 +273,11 @@ jobs:
           rm -r -f stage && mkdir -p stage
           cp -r output/TA-cloudflare-traffic-analytics stage/TA-cloudflare-traffic-analytics
 
+      - name: Free runner disk
+        # Without it Splunk refuses every search: "minimum free disk space (5000MB) reached" (main, run 50020838380).
+        if: steps.op.outputs.run == 'true'
+        uses: livehybrid/deploy-splunk-app-action/splunk-docker/free-disk@v1
+
       - name: Start Splunk (wait for health)
         if: steps.op.outputs.run == 'true'
         uses: livehybrid/deploy-splunk-app-action/splunk-docker/start@v1

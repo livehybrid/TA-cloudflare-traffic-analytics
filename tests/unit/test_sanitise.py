@@ -26,6 +26,7 @@ assert len(RESET_TOKEN) == 43
     ("/u/someone@example.com", "/u/:id"),
     ("/k/abcdEFGH1234ijkl5678", "/k/:id"),
     ("/s/ab12cd34", "/s/:id"),
+    ("/p/4edgcmxy9m", "/p/:id"),  # a claim code outside /claim/: only the letters+digits rule catches it
     ("/t/ThisIsALongMixedCaseTokenWithNoDigits", "/t/:id"),
     # Every segment after a sensitive one
     ("/verify/abc/def", "/verify/:id/:id"),

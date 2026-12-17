@@ -133,6 +133,10 @@ def test_granularity(mock, granularity, seconds, dim):
                           zones="bravo.example"))
     asked = [r for r in mock.requests() if r.get("kind") == "adaptive"]
     assert asked and all(dim in r["query"] for r in asked)
+    # Every window starts and ends on a period boundary, so no period is cut or asked twice.
+    for r in asked:
+        for t in (r["s"], r["e"]):
+            assert int(cc.parse_iso(t).timestamp()) % seconds == 0, (granularity, t)
     periods = sorted({e["period_start"] for e in j.events})
     assert periods
     for p in periods:
@@ -206,11 +210,12 @@ def test_exclude_regex_moves_paths_to_other(mock):
 
 def test_hostname_only_when_ticked(mock):
     j, _ = run(mock, dict(ALL_OFF, include_paths="1", zones="alpha.example"))
-    assert not [e for e in j.events if "host" in e]
+    assert not [e for e in j.events if "hostname" in e]
     assert not [r for r in mock.requests() if "clientRequestHTTPHost" in r.get("query", "")]
     mock.reset()
     j, _ = run(mock, dict(ALL_OFF, include_paths="1", include_path_host="1", zones="alpha.example"))
-    assert {e["host"] for e in j.events if e["path"] != "(other)"} == {"alpha.example", "www.alpha.example"}
+    assert {e["hostname"] for e in j.events if e["path"] != "(other)"} == {"alpha.example", "www.alpha.example"}
+    assert not [e for e in j.events if "host" in e]  # would collide with Splunk's own host field
 
 
 # ---- Web Analytics ----
@@ -324,3 +329,26 @@ def test_check_raises_when_cloudflare_cannot_be_reached():
     with pytest.raises(Exception) as exc:
         cc.check_availability(client, "alpha.example", cc.Options.from_stanza({"include_paths": "1"}))
     assert exc.type.__module__.startswith("requests") or isinstance(exc.value, cc.CloudflareError)
+
+
+# ---- New sets: the checkpoint moves only after the events are written ----
+@pytest.mark.parametrize("flag,keypart", [("include_paths", "__paths"), ("include_request_details", "__request_details"),
+                                          ("include_rum_pageload", "rumPageloadEventsAdaptiveGroups")])
+def test_new_set_checkpoint_only_after_a_successful_write(mock, flag, keypart):
+    j = Journal()
+
+    def failing(events, sourcetype=cc.SOURCETYPE):
+        raise IOError("stdout closed")
+
+    client = cc.CloudflareClient(TOKEN, mock.base)
+    cc.run_input(client, INPUT, "alpha.example", cc.Options.from_stanza(dict(ALL_OFF, **{flag: "1"})), j, failing,
+                 cc.Redactor(logging.getLogger("x"), TOKEN))
+    assert not [k for k in j.state if keypart in k]
+    # Positive control: with a working writer the same run saves that checkpoint, after its events.
+    mock.reset()
+    j2 = Journal()
+    cc.run_input(client, INPUT, "alpha.example", cc.Options.from_stanza(dict(ALL_OFF, **{flag: "1"})), j2, j2.write,
+                 cc.Redactor(logging.getLogger("x"), TOKEN))
+    ck = [i for i, x in enumerate(j2.log) if x[0] == "checkpoint" and keypart in x[1]]
+    ev = [i for i, x in enumerate(j2.log) if x[0] == "event"]
+    assert ck and ev and ck[0] > max(ev)

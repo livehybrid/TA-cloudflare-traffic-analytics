@@ -92,7 +92,7 @@ def test_web_analytics_only_for_zones_with_a_site(splunk, traffic, full):
 
 def test_top_n_holds_and_other_is_there(splunk, traffic, full):
     rows = splunk.search(f'search index={INDEX} sourcetype="cloudflare:traffic:paths" path!="(other)" '
-                         '| eval k=host.path | stats dc(k) as n by site period_start | stats max(n) as worst',
+                         '| eval k=hostname.path | stats dc(k) as n by site period_start | stats max(n) as worst',
                          earliest="-10d")
     assert 0 < int(rows[0]["worst"]) <= 5  # the full input keeps the top 5 per period
     other = splunk.search(f'search index={INDEX} sourcetype="cloudflare:traffic:paths" path="(other)" | stats count',
