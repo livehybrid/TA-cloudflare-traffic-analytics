@@ -27,13 +27,26 @@ The 1.0.0 sourcetype is unchanged. The new sourcetypes all carry `site`, `period
 Other input options: **granularity** (hour, 15 minutes or day) for the request details, path and
 Web Analytics sets (totals and the device breakdown stay hourly); **first-run lookback** in days,
 limited by what each zone's plan keeps; **top paths per period** (default 100); **path include and
-exclude regexes**; and optionally the **Web Analytics account tag and site tags** (otherwise the
-add-on discovers them with `/accounts` and `/accounts/{id}/rum/site_info/list`).
+exclude regexes**; and optionally the **Web Analytics account tags and site tags**.
+
+**Web Analytics across accounts.** Zones can sit in several Cloudflare accounts, and so can their
+Web Analytics sites. The add-on asks every account in the union of the *Web Analytics account tags*
+(a list of account ids, separated by commas or spaces; optional), the account of each chosen zone
+(from `GET /zones`) and any account `GET /accounts` lists (a zone-scoped token often lists none). In
+each account it reads the site list (`/accounts/{id}/rum/site_info/list`); if that is refused (it
+needs Account Settings Read) it finds the sites from the last 7 days of page loads instead, grouped by
+site tag and host. A site belongs to a zone by its zone tag, else by host (the zone or a subdomain;
+the longest zone name wins). Every Web Analytics query is sent to the account that holds the site.
+An account the token cannot read is logged, reported in the availability events of its own zones,
+and the other accounts carry on. A zone with no site says "no Web Analytics site found for this
+zone (or no page loads in 7 days)". In *site tags*, a `zone=tag` pair uses that zone's account and
+a bare tag needs exactly one account tag (otherwise it is skipped, with a warning in the log).
 
 **Plan aware.** Each run reads every requested dataset's settings for the zone (and the account for
 Web Analytics) and skips what the plan does not provide, with one INFO line per zone and dataset.
 The input page refuses to save a 1.1.0 data set that no chosen zone can provide, for example
-"Web Analytics page views: not available for example.com (Web Analytics not enabled)". If
+"Web Analytics page views: not available for example.com (no Web Analytics site found for this
+zone (or no page loads in 7 days))". If
 Cloudflare cannot be reached at save time it lets the input save and logs a warning. If the token
 lacks Account Analytics Read, the Web Analytics sets say so in the log and in the availability
 events, and the zone sets carry on.

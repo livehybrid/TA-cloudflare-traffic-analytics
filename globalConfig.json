@@ -459,14 +459,14 @@
                         },
                         {
                             "type": "text",
-                            "label": "Web Analytics account tag",
+                            "label": "Web Analytics account tags",
                             "field": "rum_account_tag",
-                            "help": "Optional. Leave empty to discover the account the token can see.",
+                            "help": "Optional. One or more Cloudflare account ids, separated by commas or spaces. When empty, the accounts are taken from the chosen zones (and any account the token can list).",
                             "validators": [
                                 {
                                     "type": "regex",
-                                    "pattern": "^[0-9a-fA-F]{0,64}$",
-                                    "errorMsg": "An account tag is hexadecimal."
+                                    "pattern": "^[0-9a-fA-F,\\s]{0,1000}$",
+                                    "errorMsg": "Account tags are hexadecimal ids, separated by commas or spaces."
                                 }
                             ]
                         },
@@ -474,7 +474,7 @@
                             "type": "text",
                             "label": "Web Analytics site tags",
                             "field": "rum_site_tags",
-                            "help": "Optional. Comma separated site tags, or zone=tag pairs. Leave empty to discover the sites.",
+                            "help": "Optional. Comma separated site tags, or zone=tag pairs. A zone=tag pair uses that zone's account; a bare tag needs exactly one account tag. Leave empty to discover the sites.",
                             "validators": [
                                 {
                                     "type": "regex",
@@ -536,7 +536,7 @@
     "meta": {
         "name": "TA-cloudflare-traffic-analytics",
         "restRoot": "ta_cloudflare_traffic_analytics",
-        "version": "1.1.0",
+        "version": "1.1.1",
         "displayName": "Cloudflare Traffic Analytics Add-on for Splunk",
         "schemaVersion": "0.0.10",
         "supportedPythonVersion": [

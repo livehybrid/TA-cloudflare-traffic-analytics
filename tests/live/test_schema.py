@@ -45,7 +45,8 @@ def _queries():
     import cloudflare_collector as cc
     import cloudflare_datasets as cd
     out = {"Q_SETTINGS": (cc.Q_SETTINGS, "zone"), "Q_HOURLY": (cc.Q_HOURLY, "zone"),
-           "Q_DEVICE": (cc.Q_DEVICE, "zone"), "Q_ACCOUNT_SETTINGS": (cd.Q_ACCOUNT_SETTINGS, "account")}
+           "Q_DEVICE": (cc.Q_DEVICE, "zone"), "Q_ACCOUNT_SETTINGS": (cd.Q_ACCOUNT_SETTINGS, "account"),
+           "Q_RUM_SITES": (cd.Q_RUM_SITES, "account")}
     for g in cd.GRANULARITY:
         for dim in cd.DETAIL_DIMENSIONS:
             out["detail:%s:%s" % (dim, g)] = (cd.detail_query(dim, g), "zone")
@@ -105,8 +106,28 @@ def zone_tag():
 
 @pytest.fixture(scope="module")
 def account_tag():
+    # /accounts often lists nothing for a zone-scoped token; a zone's account.id is the real account then.
     accts = call("/accounts?per_page=1").get("result") or []
-    return accts[0]["id"] if accts else "0" * 32
+    if accts:
+        return accts[0]["id"]
+    zones = call("/zones?per_page=1").get("result") or []
+    return ((zones[0].get("account") or {}).get("id") if zones else None) or "0" * 32
+
+
+def test_web_analytics_discovery_runs_on_every_zone_account():
+    # The multi-account discovery with the real token: every account of the token's zones is asked, and an
+    # account that fails fails on permission, never on a field or argument. Prints counts only.
+    import cloudflare_collector as cc
+    client = cc.CloudflareClient(TOKEN, API)
+    visible = client.zones()
+    sites = sorted(visible)
+    options = cc.Options.from_stanza({"include_rum_pageload": "1"})
+    accounts, zone_account = cc.rum_accounts(client, sites, options)
+    found, missing, reason = cc.discover_rum(client, sites, visible, options, None)  # no log: no names
+    assert set(zone_account.values()) <= set(accounts)
+    print("zones=%d zone_accounts=%d accounts_asked=%d sites_found=%d zones_without=%d reason=%s"
+          % (len(sites), len(set(zone_account.values())), len(accounts), len(found), len(missing), bool(reason)))
+    assert not [r for r in missing.values() if VALIDATION.search(r)], "a discovery query was refused as invalid"
 
 
 @pytest.mark.parametrize("name", sorted(QUERIES))
@@ -118,8 +139,7 @@ def test_query_runs(zone_tag, account_tag, name):
         v["z"] = zone_tag
     else:
         v.update(a=account_tag, t="0" * 32)
-    if "$s" not in q:
-        v = {k: v[k] for k in v if k in ("z", "a")}
+    v = {k: v[k] for k in v if "$" + k in q}  # only the variables the query declares
     errors = [e.get("message", "") for e in (call("/graphql", {"query": q, "variables": v}).get("errors") or [])]
     if scope == "zone":
         assert errors == [], f"{name}: {errors}"

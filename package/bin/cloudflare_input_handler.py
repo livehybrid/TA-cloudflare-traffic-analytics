@@ -2,7 +2,8 @@
 
 On save it asks Cloudflare which data sets the chosen zones' plans provide, and
 refuses a ticked set that no chosen zone can provide, for example
-"Web Analytics page views: not available for example.com (Web Analytics not enabled)".
+"Web Analytics page views: not available for example.com (no Web Analytics site found
+for this zone (or no page loads in 7 days))".
 If Cloudflare cannot be reached it logs a warning and lets the input save: the
 collector skips unavailable sets per zone anyway. Invalid path regexes are
 refused. The token is never logged or put in a message.

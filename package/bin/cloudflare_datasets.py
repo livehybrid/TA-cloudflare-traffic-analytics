@@ -106,6 +106,15 @@ Q_RUM_VITALS = """query($a:String!,$t:String!,$s:Time!,$e:Time!){viewer{accounts
   }}}}"""
 F_RUM_PATH = " requestPath"
 
+# Web Analytics site discovery without /rum/site_info/list (which needs Account Settings Read): the sites
+# that had page loads in an account, with the hosts they were loaded on. Used only to map each site tag to
+# a configured zone; the hosts are never written to an event.
+Q_RUM_SITES = """query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){
+  rumPageloadEventsAdaptiveGroups(limit:1000, orderBy:[count_DESC], filter:{datetime_geq:$s, datetime_lt:$e}){
+    count dimensions{siteTag requestHost}
+  }}}}"""
+RUM_DISCOVERY_DAYS = 7
+
 
 # ---- Periods and windows ----
 def period_seconds(granularity):
