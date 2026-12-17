@@ -96,3 +96,7 @@ browsers a zone sees: roughly 0.3 to 0.9 MB a day per zone.
   `e2e/`: Playwright tests of the Configuration page and the dashboards; `tests/live/`: the weekly
   real-API canary.
 - CI: `.github/workflows/build-test.yaml`, using `livehybrid/deploy-splunk-app-action`.
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE).
