@@ -263,7 +263,7 @@ jobs:
 
       - name: Install UCC framework + pytest
         if: steps.op.outputs.run == 'true'
-        run: pip install --upgrade splunk-add-on-ucc-framework pytest
+        run: pip install --upgrade splunk-add-on-ucc-framework pytest "requests>=2.32"
 
       - name: Build add-on into stage/ (no mock override, so the real API)
         if: steps.op.outputs.run == 'true'
