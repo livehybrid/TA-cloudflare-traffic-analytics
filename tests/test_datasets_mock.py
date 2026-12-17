@@ -101,6 +101,13 @@ def test_web_analytics_asked_each_site_in_its_own_account(splunk, traffic, full)
     assert [r for r in mock_get("/_mock/requests") if r.get("kind") == "rum_sites"], "no page-load discovery"
 
 
+def test_pageload_events_carry_the_page_host(splunk, traffic, full):
+    # bravo's one site is loaded on two hosts in the mock; both must be there as hostname, never as host.
+    rows = splunk.search(f'search index={INDEX} sourcetype="cloudflare:rum:pageload" site="bravo.example" | spath '
+                         '| stats count by hostname', earliest="-10d", count=0)
+    assert sorted(r["hostname"] for r in rows) == ["bravo.example", "www.bravo.example"]
+
+
 def test_top_n_holds_and_other_is_there(splunk, traffic, full):
     rows = splunk.search(f'search index={INDEX} sourcetype="cloudflare:traffic:paths" path!="(other)" '
                          '| eval k=hostname.path | stats dc(k) as n by site period_start | stats max(n) as worst',
@@ -144,8 +151,8 @@ def test_availability_shows_the_disabled_datasets(splunk, full):
 @pytest.mark.parametrize("data,message", [
     ({"zones": NO_ADAPTIVE_ZONE, "include_paths": "1"},
      f"Per-path requests: not available for {NO_ADAPTIVE_ZONE} (not enabled on this plan)"),
-    ({"zones": "delta.example", "include_rum_pageload": "1"},
-     f"Web Analytics page views: not available for delta.example ({NO_SITE})"),
+    ({"zones": "alpha.example", "include_rum_pageload": "1", "rum_account_tag": "abc123"},
+     "rum_account_tag: entry 1 is not a Cloudflare account id"),
     ({"zones": "alpha.example", "include_paths": "1", "path_include_regex": "("},
      "path_include_regex: not a valid regular expression"),
 ])
@@ -167,6 +174,25 @@ def test_validator_accepts_a_set_some_zone_provides(splunk, traffic):
     name = "cfaccepted"
     body = {"name": name, "account": traffic.account, "interval": "3600", "index": INDEX,
             "zones": f"alpha.example, {NO_ADAPTIVE_ZONE}", "include_paths": "1"}
+    st, text = splunk.request("POST", f"{NS}/{REST_ROOT}_cloudflare_traffic", data=body)
+    try:
+        assert st in (200, 201), f"{st} {text[:400]}"
+    finally:
+        splunk.request("DELETE", f"{NS}/{REST_ROOT}_cloudflare_traffic/{name}")
+
+
+@pytest.mark.parametrize("data", [
+    # The field result from .222: account tag set, that account's site_info/list answers 403, and its page
+    # loads hold one zone's site. Saved, not refused.
+    {"zones": "bravo.example, delta.example, echo.example", "include_rum_pageload": "1",
+     "include_rum_performance": "1", "include_availability": "1", "rum_account_tag": "e487e487e487e487e487e487e487e487"},
+    # No Web Analytics site at all: a warning in the log, never a refusal.
+    {"zones": "delta.example", "include_rum_pageload": "1"},
+])
+def test_validator_accepts_web_analytics_whatever_discovery_finds(splunk, traffic, data):
+    name = "cfrumaccepted"
+    body = dict({"name": name, "account": traffic.account, "interval": "3600", "index": INDEX},
+                **data)
     st, text = splunk.request("POST", f"{NS}/{REST_ROOT}_cloudflare_traffic", data=body)
     try:
         assert st in (200, 201), f"{st} {text[:400]}"

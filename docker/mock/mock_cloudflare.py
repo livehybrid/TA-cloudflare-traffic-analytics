@@ -223,13 +223,14 @@ def _vocab(dim, zone):
     return VOCAB.get(dim, ["x"])
 
 
-def generic_rows(zone, query, dataset, periods, pdim):
-    """Rows for any adaptive or RUM query: every combination of the requested dimensions, per period."""
+def generic_rows(zone, query, dataset, periods, pdim, hosts=None):
+    """Rows for any adaptive or RUM query: every combination of the requested dimensions, per period.
+    hosts: the requestHost values of a Web Analytics site (else www.<zone>)."""
     dims = [d for d in _block(query, "dimensions") if d != pdim]
     sums, avgs, quants = _block(query, "sum"), _block(query, "avg"), _block(query, "quantiles")
     combos = [[]]
     for d in dims:
-        combos = [c + [(d, v)] for c in combos for v in _vocab(d, zone)]
+        combos = [c + [(d, v)] for c in combos for v in (hosts if hosts and d == "requestHost" else _vocab(d, zone))]
     rows = []
     for p in periods:
         pv = _period_value(pdim, p)
@@ -349,7 +350,7 @@ def account_graphql(query, flat, v, auth_header, now):
     dims = _block(query, "dimensions")
     pdim = _period_dim(dims)
     periods = _periods(start, end, now, PERIOD_S[pdim])
-    groups = generic_rows(sites[site]["_zone"], query, dataset, periods, pdim)
+    groups = generic_rows(sites[site]["_zone"], query, dataset, periods, pdim, hosts=sites[site]["_hosts"])
     with LOCK:
         SERVED.extend({"zone": sites[site]["_zone"], "dataset": dataset, "granularity": pdim, "hour": p.strftime(ISO),
                        "dims": sorted(d for d in dims if d != pdim)} for p in periods)

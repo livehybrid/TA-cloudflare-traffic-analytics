@@ -76,11 +76,11 @@ RUM_PAGELOAD_DIMENSIONS = {
 F_REFERER_PATH = " refererPath"
 Q_RUM_PAGELOAD = """query($a:String!,$t:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){
   rumPageloadEventsAdaptiveGroups(limit:5000, orderBy:[count_DESC], filter:{siteTag:$t, datetime_geq:$s, datetime_lt:$e}){
-    count sum{visits} dimensions{%(period)s %(dim)s}
+    count sum{visits} dimensions{%(period)s requestHost %(dim)s}
   }}}}"""
 Q_RUM_PAGELOAD_TOTALS = """query($a:String!,$t:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){
   rumPageloadEventsAdaptiveGroups(limit:5000, filter:{siteTag:$t, datetime_geq:$s, datetime_lt:$e}){
-    count sum{visits} dimensions{%(period)s}
+    count sum{visits} dimensions{%(period)s requestHost}
   }}}}"""
 
 PERF_METRICS = ("pageLoadTime", "dnsTime", "connectionTime", "requestTime", "responseTime", "firstPaint",
@@ -288,34 +288,44 @@ def _rum_value(dimension, d, include_referer_path):
     return str(v) if v not in (None, "") else "unknown"
 
 
+def _rum_host(d):
+    return str(d.get("requestHost") or "").lower().rstrip(".")
+
+
 def rum_pageload_events(site, site_tag, granularity, dimension, groups, totals, n, include_referer_path=False,
                         include=None, exclude=None):
+    """One event per period, page host and value. "hostname" is the page's host (requestHost), so traffic on a
+    dev or other subdomain of the zone can be filtered out in Splunk; never "host", which is Splunk's own.
+    Top N and (other) are per period and hostname."""
     pdim = GRANULARITY[granularity][0]
-    per_period = {}
+    per_key = {}  # (period, hostname) -> {value: row}
     for g in groups:
         d = g["dimensions"]
-        period = period_start(d[pdim])
+        key = (period_start(d[pdim]), _rum_host(d))
         value = _rum_value(dimension, d, include_referer_path)
         if dimension == "path" and not path_kept(value, include, exclude):
             value = OTHER
-        r = per_period.setdefault(period, {}).setdefault(value, {"value": value, "page_views": 0, "visits": 0})
+        r = per_key.setdefault(key, {}).setdefault(value, {"value": value, "page_views": 0, "visits": 0})
         r["page_views"] += g.get("count") or 0
         r["visits"] += (g.get("sum") or {}).get("visits") or 0
     tot = {}
     for g in totals:
-        tot[period_start(g["dimensions"][pdim])] = {"page_views": g.get("count") or 0,
-                                                    "visits": (g.get("sum") or {}).get("visits") or 0}
+        t = tot.setdefault((period_start(g["dimensions"][pdim]), _rum_host(g["dimensions"])),
+                           {"page_views": 0, "visits": 0})
+        t["page_views"] += g.get("count") or 0
+        t["visits"] += (g.get("sum") or {}).get("visits") or 0
     out = []
-    for period in sorted(per_period):
-        rows = list(per_period[period].values())
+    for period, hostname in sorted(per_key):
+        rows = list(per_key[(period, hostname)].values())
         if dimension in ("path", "referer"):
             rows = top_n(rows, n, key="page_views", label="value", numeric=["page_views", "visits"],
-                         totals=tot.get(period))
+                         totals=tot.get((period, hostname)))
         for r in rows:
             e = base_event(site, period, granularity, "rum_pageload")
-            e.update(site_tag=site_tag, dimension=dimension, value=r["value"], page_views=r["page_views"],
-                     visits=r["visits"], id=event_id(site, site_tag, "rum_pageload", granularity, period,
-                                                     dimension, r["value"]))
+            e.update(site_tag=site_tag, hostname=hostname, dimension=dimension, value=r["value"],
+                     page_views=r["page_views"], visits=r["visits"],
+                     id=event_id(site, site_tag, "rum_pageload", granularity, period, hostname, dimension,
+                                 r["value"]))
             out.append(e)
     return out
 

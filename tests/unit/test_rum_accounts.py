@@ -210,20 +210,24 @@ def test_rum_checkpoint_keys_unchanged_from_1_1_0(mock):
 
 # ---- The save-time check across accounts ----
 def check(mock, stanza, token=TOKEN):
-    return cc.check_availability(cc.CloudflareClient(token, mock.base), stanza.get("zones"),
-                                 cc.Options.from_stanza(stanza))
+    """(refusals, warnings)."""
+    warnings = []
+    refusals = cc.check_availability(cc.CloudflareClient(token, mock.base), stanza.get("zones"),
+                                     cc.Options.from_stanza(stanza), warnings=warnings)
+    return refusals, warnings
 
 
 def test_check_accepts_a_zone_whose_site_is_in_the_other_account(mock):
-    assert check(mock, {"zones": "bravo.example", "include_rum_pageload": "1"}) == []
-    assert check(mock, {"zones": "bravo.example", "include_rum_performance": "1"}, token=NOLIST) == []
+    assert check(mock, {"zones": "bravo.example", "include_rum_pageload": "1"}) == ([], [])
+    assert check(mock, {"zones": "bravo.example", "include_rum_performance": "1"}, token=NOLIST) == ([], [])
 
 
-def test_check_names_the_refused_account(mock, monkeypatch):
+def test_check_names_the_refused_account_as_a_warning(mock, monkeypatch):
     monkeypatch.setattr(mc, "ACCOUNTS", (mc.ACCOUNT,))
-    msgs = check(mock, {"zones": "bravo.example", "include_rum_pageload": "1"})
-    assert len(msgs) == 1 and mc.ACCOUNT_B in msgs[0] and "Account Analytics" in msgs[0]
-    assert check(mock, {"zones": "alpha.example", "include_rum_pageload": "1"}) == []  # the other still passes
+    refusals, warnings = check(mock, {"zones": "bravo.example", "include_rum_pageload": "1"})
+    assert refusals == []
+    assert len(warnings) == 1 and mc.ACCOUNT_B in warnings[0] and "Account Analytics" in warnings[0]
+    assert check(mock, {"zones": "alpha.example", "include_rum_pageload": "1"}) == ([], [])
 
 
 def test_rum_unticked_makes_no_account_calls_even_with_zone_accounts(mock):
@@ -247,12 +251,86 @@ def test_run_uses_the_settings_of_each_sites_account(mock, monkeypatch):
 
 def test_check_uses_the_settings_of_each_zones_account(mock, monkeypatch):
     monkeypatch.setattr(mc, "ACCOUNT_RUM_SETTINGS", {mc.ACCOUNT: DISABLED})
-    assert check(mock, {"zones": "alpha.example, bravo.example", "include_rum_pageload": "1"}) == []
-    msgs = check(mock, {"zones": "alpha.example", "include_rum_pageload": "1"})
-    assert msgs == ["Web Analytics page views: not available for alpha.example (not enabled on this plan)"]
+    assert check(mock, {"zones": "bravo.example", "include_rum_pageload": "1"}) == ([], [])
+    assert check(mock, {"zones": "alpha.example", "include_rum_pageload": "1"}) == (
+        [], ["Web Analytics page views: not available for alpha.example (not enabled on this plan)"])
     monkeypatch.setattr(mc, "ACCOUNT_RUM_SETTINGS", {mc.ACCOUNT_B: DISABLED})
-    assert check(mock, {"zones": "alpha.example, bravo.example", "include_rum_pageload": "1"}) == []
-    msgs = check(mock, {"zones": "bravo.example", "include_rum_pageload": "1"})
+    assert check(mock, {"zones": "alpha.example", "include_rum_pageload": "1"}) == ([], [])
     # bravo's site can only be found from page loads, which this account's plan does not provide.
-    assert msgs == ["Web Analytics page views: not available for bravo.example (Web Analytics not available for "
-                    "account %s: rumPageloadEventsAdaptiveGroups not enabled on this plan)" % mc.ACCOUNT_B]
+    assert check(mock, {"zones": "bravo.example", "include_rum_pageload": "1"}) == (
+        [], ["Web Analytics page views: not available for bravo.example (Web Analytics not available for "
+             "account %s: rumPageloadEventsAdaptiveGroups not enabled on this plan)" % mc.ACCOUNT_B])
+
+
+# ---- Field result from .222 (17 Dec 2026): the save was refused by a site_info 403 ----
+def test_save_with_account_tag_and_site_info_403_succeeds(mock):
+    # Exactly the refused save: page views, performance and availability ticked, the account tag set, the
+    # account's /rum/site_info/list answering 403, and its page loads (GraphQL) holding one zone's site.
+    stanza = {"zones": "bravo.example, delta.example, echo.example", "include_rum_pageload": "1",
+              "include_rum_performance": "1", "include_availability": "1", "rum_account_tag": mc.ACCOUNT_B}
+    refusals, warnings = check(mock, stanza, token=NOLIST)  # GET /accounts lists nothing, as for that token
+    assert refusals == []
+    refused = [r for r in mock.requests() if r["path"].endswith("/rum/site_info/list")]
+    assert refused and {r["account"] for r in refused} == {mc.ACCOUNT_B}  # the 403 really happened
+    assert [r for r in mock.requests() if r.get("kind") == "rum_sites" and r["account"] == mc.ACCOUNT_B]
+    assert not [w for w in warnings if "bravo.example" in w]  # bravo's site was found from page loads
+    assert [w for w in warnings if "delta.example" in w]  # the others are reported, not refused
+
+
+def test_save_is_never_refused_for_web_analytics_even_with_no_access(mock):
+    stanza = {"zones": "alpha.example, bravo.example", "include_rum_pageload": "1", "include_rum_performance": "1",
+              "rum_account_tag": mc.ACCOUNT}
+    refusals, warnings = check(mock, stanza, token="cftoknoacctSAVE0123456789abcdef")
+    assert refusals == [] and warnings  # positive control: there was something to warn about
+
+
+def test_zone_set_refusal_still_stands_beside_web_analytics(mock):
+    refusals, _ = check(mock, {"zones": "echo.example", "include_paths": "1", "include_rum_pageload": "1"})
+    assert refusals == ["Per-path requests: not available for echo.example (not enabled on this plan)"]
+
+
+@pytest.mark.parametrize("text,ok", [("", True), (mc.ACCOUNT, True), ("%s, %s" % (mc.ACCOUNT, mc.ACCOUNT_B), True),
+                                     ("ACC0ACC0ACC0ACC0ACC0ACC0ACC0ACC0", True), ("abc123", False),
+                                     ("%s zz" % mc.ACCOUNT, False)])
+def test_malformed_account_ids_are_refused(text, ok):
+    msg = cc.invalid_account_tags(text)
+    assert (msg is None) == ok
+    if msg:
+        assert "zz" not in msg and "abc123" not in msg  # the value is not echoed
+
+
+def test_an_error_inside_web_analytics_discovery_never_refuses(mock, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("discovery bug")
+
+    monkeypatch.setattr(cc, "discover_rum", boom)
+    refusals, warnings = check(mock, {"zones": "alpha.example", "include_rum_pageload": "1"})
+    assert refusals == []
+    assert warnings == ["Web Analytics could not be checked: RuntimeError: discovery bug"]
+
+
+# ---- The page's host on every page-view event ----
+def test_pageload_events_carry_the_page_host(mock):
+    j, _ = run(mock, {"include_rum_pageload": "1", "zones": "bravo.example"})
+    hosts = {s["site_tag"]: set(s["_hosts"]) for s in mc.RUM_SITES}
+    ev = [e for e, st in zip(j.events, j.sourcetypes) if st == "cloudflare:rum:pageload"]
+    assert ev and {e["hostname"] for e in ev} == hosts[S2]  # both of the site's hosts, from the mock's truth
+    assert not [e for e in ev if "host" in e]
+    q = [r["query"] for r in rum_requests(mock) if "rumPageloadEventsAdaptiveGroups(" in r["query"]]
+    assert q and all("requestHost" in x for x in q)
+
+
+def test_pageload_other_holds_each_hosts_own_remainder():
+    import cloudflare_datasets as cd
+    h = "2026-12-16T10:00:00Z"
+    groups = [{"count": c, "sum": {"visits": c}, "dimensions": {"datetimeHour": h, "requestHost": host,
+                                                                "requestPath": p}}
+              for host, p, c in (("my-dev.searo.example", "/a", 50), ("my-dev.searo.example", "/b", 30),
+                                 ("searo.example", "/a", 7))]
+    totals = [{"count": 100, "sum": {"visits": 100}, "dimensions": {"datetimeHour": h, "requestHost": "my-dev.searo.example"}},
+              {"count": 9, "sum": {"visits": 9}, "dimensions": {"datetimeHour": h, "requestHost": "searo.example"}}]
+    ev = cd.rum_pageload_events("searo.example", "t", "hour", "path", groups, totals, 1)
+    got = {(e["hostname"], e["value"]): e["page_views"] for e in ev}
+    # 100 on my-dev: /a kept, (other) = /b 30 + 20 the query never returned; 9 on the apex: /a 7, (other) 2.
+    assert got == {("my-dev.searo.example", "/a"): 50, ("my-dev.searo.example", "(other)"): 50,
+                   ("searo.example", "/a"): 7, ("searo.example", "(other)"): 2}

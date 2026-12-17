@@ -1,12 +1,14 @@
 """REST handler for the cloudflare_traffic input (globalConfig.json restHandlerClass).
 
-On save it asks Cloudflare which data sets the chosen zones' plans provide, and
+On save it asks Cloudflare which zone data sets the chosen zones' plans provide, and
 refuses a ticked set that no chosen zone can provide, for example
-"Web Analytics page views: not available for example.com (no Web Analytics site found
-for this zone (or no page loads in 7 days))".
-If Cloudflare cannot be reached it logs a warning and lets the input save: the
-collector skips unavailable sets per zone anyway. Invalid path regexes are
-refused. The token is never logged or put in a message.
+"Per-path requests: not available for example.com (not enabled on this plan)".
+The Web Analytics sets are never refused (discovery, permissions and recent page
+loads do not make an input invalid): their per-zone problems are logged as
+warnings, and the run reports them again in the availability events. If
+Cloudflare cannot be reached it logs a warning and lets the input save: the
+collector skips unavailable sets per zone anyway. Invalid path regexes and
+malformed account ids are refused. The token is never logged or put in a message.
 """
 import import_declare_test  # noqa: F401  (puts the app's lib/ on sys.path)
 
@@ -39,6 +41,9 @@ def _token(session_key, account):
 def check(session_key, payload, logger=None):
     """Raise RestError(400) for a set no chosen zone can provide or a bad regex; warn if Cloudflare is unreachable."""
     options = cc.Options.from_stanza(payload)
+    bad_account = cc.invalid_account_tags(options.rum_account_tag)
+    if bad_account:
+        raise RestError(400, bad_account)
     for field in ("path_include_regex", "path_exclude_regex"):
         try:
             cs.compile_filter(getattr(options, field))
@@ -49,8 +54,11 @@ def check(session_key, payload, logger=None):
     try:
         token = _token(session_key, payload.get("account"))
         safe = cc.Redactor(logger or _logger(), token)
+        warnings = []
         problems = cc.check_availability(cc.CloudflareClient(token, cc.api_base(), timeout=20),
-                                         payload.get("zones"), options)
+                                         payload.get("zones"), options, warnings=warnings)
+        for w in warnings:  # Web Analytics problems never refuse a save
+            safe.warning("input check: %s", w)
     except (cc.CloudflareError, requests.RequestException) as exc:
         safe.warning("input check skipped, Cloudflare could not be asked: %s: %s", type(exc).__name__, str(exc)[:200])
         return

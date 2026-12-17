@@ -17,7 +17,7 @@ until you tick it.
 | Sampled device breakdown | on | Free and up; Zone Analytics Read | `cloudflare:traffic:hourly` | device type: requests, visits, bytes | sampled; aggregate |
 | Request details | off | the adaptive dataset (Free and up); Zone Analytics Read | `cloudflare:traffic:dimensions` | content type, cache status, HTTP version, TLS version, status class: requests, visits, bytes | sampled; no paths or hosts |
 | Per-path requests | off | the adaptive dataset; Zone Analytics Read | `cloudflare:traffic:paths` | sanitised path (and `hostname` if ticked): requests, visits, bytes, 1xx to 5xx counts; top N per period plus `(other)` | **stores paths**, sanitised (below) |
-| Web Analytics page views | off | Web Analytics on the zone; **Account Analytics Read** | `cloudflare:rum:pageload` | page views and visits by sanitised path, referrer host (and sanitised referrer path if ticked), country, browser family, OS, device type | **stores paths and referrer hosts**, sanitised |
+| Web Analytics page views | off | Web Analytics on the zone; **Account Analytics Read** | `cloudflare:rum:pageload` | page views and visits per page host (`hostname`, so a dev subdomain can be filtered out) by sanitised path, referrer host (and sanitised referrer path if ticked), country, browser family, OS, device type | **stores paths and referrer hosts**, sanitised |
 | Web Analytics performance and Core Web Vitals | off | Web Analytics on the zone; **Account Analytics Read** | `cloudflare:rum:performance` | page load timings (DNS, connect, request, response, page load, first paint, first contentful paint), LCP, INP, FID and CLS percentiles with good, needs improvement and poor counts, overall and per sanitised path | **stores paths**, sanitised |
 | Availability events | off | any | `cloudflare:availability` | per zone, data set and run: available, reason, max_duration, not_older_than | none |
 
@@ -35,8 +35,10 @@ Web Analytics sites. The add-on asks every account in the union of the *Web Anal
 (from `GET /zones`) and any account `GET /accounts` lists (a zone-scoped token often lists none). In
 each account it reads the site list (`/accounts/{id}/rum/site_info/list`); if that is refused (it
 needs Account Settings Read) it finds the sites from the last 7 days of page loads instead, grouped by
-site tag and host. A site belongs to a zone by its zone tag, else by host (the zone or a subdomain;
-the longest zone name wins). Every Web Analytics query is sent to the account that holds the site.
+site tag and host. A site belongs to a zone by its zone tag, else by host (the zone or a subdomain
+such as `www.` or `blog.`; the longest zone name wins). One site often covers several hosts (for
+example `my.`, `my-dev.` and the apex): it is collected once, for its zone, and each page-view event
+carries the page's host in `hostname`. Every Web Analytics query is sent to the account that holds the site.
 An account the token cannot read is logged, reported in the availability events of its own zones,
 and the other accounts carry on. A zone with no site says "no Web Analytics site found for this
 zone (or no page loads in 7 days)". In *site tags*, a `zone=tag` pair uses that zone's account and
@@ -44,12 +46,16 @@ a bare tag needs exactly one account tag (otherwise it is skipped, with a warnin
 
 **Plan aware.** Each run reads every requested dataset's settings for the zone (and the account for
 Web Analytics) and skips what the plan does not provide, with one INFO line per zone and dataset.
-The input page refuses to save a 1.1.0 data set that no chosen zone can provide, for example
-"Web Analytics page views: not available for example.com (no Web Analytics site found for this
-zone (or no page loads in 7 days))". If
-Cloudflare cannot be reached at save time it lets the input save and logs a warning. If the token
-lacks Account Analytics Read, the Web Analytics sets say so in the log and in the availability
-events, and the zone sets carry on.
+The input page refuses to save a request details or paths set that no chosen zone's plan can
+provide, for example "Per-path requests: not available for example.com (not enabled on this plan)",
+and a Web Analytics account tag that is not a 32-character hexadecimal account id. It never refuses
+a Web Analytics set: discovery, permissions and recent page loads do not make an input invalid, so
+those problems are logged as warnings by the input check (for example "Web Analytics page views: not
+available for example.com (no Web Analytics site found for this zone (or no page loads in 7
+days))") and reported again by each run in the log and the availability events. If Cloudflare cannot
+be reached at save time it lets the input save and logs a warning. If the token lacks Account
+Analytics Read, the Web Analytics sets say so in the log and in the availability events, and the
+zone sets carry on.
 
 ### Path sanitising
 

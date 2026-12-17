@@ -21,6 +21,7 @@ removes it, including from error text Cloudflare (or anything else) echoes.
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -841,12 +842,30 @@ def _rum_set(client, input_name, zone, tag, account, ds, settings, options, chec
 
 
 # ---- Save-time check (the input page's validator) ----
-def check_availability(client, zones_text, options, max_zones=50):
-    """Messages for each ticked 1.1.0 data set that NO chosen zone can provide; [] when all are fine.
+ACCOUNT_ID = re.compile(r"^[0-9a-f]{32}$")
 
-    Raises CloudflareError or requests exceptions when Cloudflare cannot be asked;
-    the caller then warns instead of refusing.
+
+def invalid_account_tags(text):
+    """A message if rum_account_tag holds anything that is not a 32-hex Cloudflare account id, else None.
+    The value itself is not echoed (a pasted token must not end up in a message)."""
+    bad = [i + 1 for i, a in enumerate(parse_accounts(text)) if not ACCOUNT_ID.match(a)]
+    if bad:
+        return ("rum_account_tag: entr%s %s %s not a Cloudflare account id (32 hexadecimal characters)"
+                % ("y" if len(bad) == 1 else "ies", ", ".join(map(str, bad)), "is" if len(bad) == 1 else "are"))
+    return None
+
+
+def check_availability(client, zones_text, options, max_zones=50, warnings=None):
+    """Refusals: one message for each ticked zone data set (request details, paths) that NO chosen zone's
+    plan provides; [] when all are fine.
+
+    The Web Analytics sets are never refused: whether a site is found depends on discovery, permissions
+    and recent page loads, none of which make the input invalid. Their per-zone problems are appended to
+    `warnings` (a list, if given) for the caller to log; the run reports them again in the log and in
+    the availability events. Raises CloudflareError or requests exceptions when the zones cannot be
+    listed; the caller then warns instead of refusing.
     """
+    warnings = warnings if warnings is not None else []
     zone_sets = [f for f in ("include_request_details", "include_paths") if getattr(options, f)]
     rum_sets = [f for f in ("include_rum_pageload", "include_rum_performance") if getattr(options, f)]
     if not zone_sets and not rum_sets:
@@ -870,6 +889,23 @@ def check_availability(client, zones_text, options, max_zones=50):
                 provided.setdefault(f, []).append(site)
             else:
                 reasons.setdefault(f, {})[site] = why
+    try:
+        _check_rum(client, rum_sets, sites, visible, options, reasons, provided)
+    except Exception as exc:  # discovery must never block a save
+        warnings.append("Web Analytics could not be checked: %s: %s" % (type(exc).__name__, str(exc)[:200]))
+    out = []
+    for f in zone_sets:
+        if not provided.get(f):
+            detail = ", ".join("%s (%s)" % (z, r) for z, r in sorted(reasons.get(f, {}).items())) or "no zones"
+            out.append("%s: not available for %s" % (SET_LABELS[f], detail))
+    for f in rum_sets:
+        for z, r in sorted(reasons.get(f, {}).items()):
+            warnings.append("%s: not available for %s (%s)" % (SET_LABELS[f], z, r))
+    return out
+
+
+def _check_rum(client, rum_sets, sites, visible, options, reasons, provided):
+    """Fills reasons and provided for the Web Analytics sets, per zone."""
     if rum_sets:
         seen = [s for s in sites if s in visible]
         settings = AccountSettings(client)
@@ -902,9 +938,3 @@ def check_availability(client, zones_text, options, max_zones=50):
                     first_bad = first_bad or bad[0]
                 else:
                     reasons.setdefault(f, {})[site] = first_bad
-    out = []
-    for f in zone_sets + rum_sets:
-        if not provided.get(f):
-            detail = ", ".join("%s (%s)" % (z, r) for z, r in sorted(reasons.get(f, {}).items())) or "no zones"
-            out.append("%s: not available for %s" % (SET_LABELS[f], detail))
-    return out
