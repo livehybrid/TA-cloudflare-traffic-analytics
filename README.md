@@ -178,6 +178,12 @@ period. A 15-minute granularity multiplies the new sets by four.
   real-API canary.
 - CI: `.github/workflows/build-test.yaml`, using `livehybrid/deploy-splunk-app-action`.
 
+## Support
+
+Questions and problems: [GitHub issues](https://github.com/livehybrid/TA-cloudflare-traffic-analytics/issues).
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+Not affiliated with or endorsed by Cloudflare, Inc. Cloudflare is a trademark of Cloudflare, Inc.
