@@ -76,12 +76,15 @@ TYPE_OF = {"httpRequests1hGroups": "ZoneHttpRequests1hGroups", "httpRequestsAdap
 BLOCKS = {"dimensions": "Dimensions", "sum": "Sum", "avg": "Avg", "quantiles": "Quantiles", "uniq": "Uniq"}
 
 
-@pytest.mark.parametrize("name", sorted(QUERIES))
+DATA_QUERIES = sorted(n for n, (q, _) in QUERIES.items() if any(k + "(" in q for k in (
+    "httpRequests1hGroups", "httpRequestsAdaptiveGroups", "rumPageloadEventsAdaptiveGroups",
+    "rumPerformanceEventsAdaptiveGroups", "rumWebVitalsEventsAdaptiveGroups")))
+
+
+@pytest.mark.parametrize("name", DATA_QUERIES)
 def test_fields_exist_by_introspection(schema, name):
     q, _ = QUERIES[name]
-    node = next((n for n in TYPE_OF if n + "(" in q), None)
-    if node is None:
-        pytest.skip("settings query; checked by execution")
+    node = next(n for n in TYPE_OF if n + "(" in q)
     base = TYPE_OF[node]
     missing = []
     for block, suffix in BLOCKS.items():
@@ -122,3 +125,16 @@ def test_query_runs(zone_tag, account_tag, name):
         assert errors == [], f"{name}: {errors}"
     else:
         assert not [e for e in errors if VALIDATION.search(e)], f"{name}: {errors}"
+
+
+def test_the_checks_catch_a_field_that_does_not_exist(schema, zone_tag):
+    # Positive control for both routes: a made-up dimension is missing from the schema and refused by the API.
+    q = """query($z:String!,$s:Time!,$e:Time!){viewer{zones(filter:{zoneTag:$z}){
+      httpRequestsAdaptiveGroups(limit:1, filter:{datetime_geq:$s, datetime_lt:$e}){count dimensions{datetimeHour notARealField}}}}}"""
+    assert "notARealField" not in schema["ZoneHttpRequestsAdaptiveGroupsDimensions"]
+    assert "datetimeHour" in schema["ZoneHttpRequestsAdaptiveGroupsDimensions"]
+    end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    v = {"z": zone_tag, "s": (end - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+         "e": end.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    errors = [e.get("message", "") for e in (call("/graphql", {"query": q, "variables": v}).get("errors") or [])]
+    assert errors, "the API accepted a field that does not exist"
