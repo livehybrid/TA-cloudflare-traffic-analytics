@@ -268,7 +268,7 @@ def test_rum_without_account_access_is_isolated_from_the_zone_sets(mock, logger)
     assert not written(j, "cloudflare:rum:pageload")
     av = [e for e in written(j, "cloudflare:availability") if e["data_set"] == "rum_pageload"]
     assert av and av[0]["available"] is False and "Account Analytics" in av[0]["reason"]
-    assert [l for l in logger.records if "Web Analytics unavailable" in l and "Account Analytics" in l]
+    assert [l for l in logger.records if "Web Analytics could not be read for account" in l and "Account Analytics" in l]
     assert not [r for r in mock.requests() if r.get("kind") == "rum"]
 
 
@@ -284,7 +284,8 @@ def test_a_zone_without_a_web_analytics_site_is_reported(mock, logger):
     j, _ = run(mock, dict(ALL_OFF, include_rum_pageload="1", include_availability="1", zones="delta.example"),
                logger=logger)
     av = written(j, "cloudflare:availability")
-    assert av and not av[0]["available"] and "not enabled" in av[0]["reason"]
+    assert av and not av[0]["available"] and av[0]["reason"] == cc.NO_SITE
+    assert cc.NO_SITE == "no Web Analytics site found for this zone (or no page loads in 7 days)"
     assert [l for l in logger.records if "delta.example" in l and "Web Analytics skipped" in l]
 
 
@@ -313,15 +314,24 @@ def test_check_refuses_a_set_no_chosen_zone_provides(mock):
     assert msgs == ["Per-path requests: not available for echo.example (not enabled on this plan)"]
 
 
-def test_check_refuses_web_analytics_where_no_site_exists(mock):
-    msgs = check(mock, {"zones": "delta.example", "include_rum_pageload": "1"})
-    assert msgs == ["Web Analytics page views: not available for delta.example (Web Analytics not enabled)"]
+def test_check_warns_but_accepts_web_analytics_where_no_site_exists(mock):
+    warnings = []
+    msgs = cc.check_availability(cc.CloudflareClient(TOKEN, mock.base), "delta.example",
+                                 cc.Options.from_stanza({"include_rum_pageload": "1"}), warnings=warnings)
+    assert msgs == []
+    assert warnings == ["Web Analytics page views: not available for delta.example (no Web Analytics site found "
+                        "for this zone (or no page loads in 7 days))"]
 
 
-def test_check_names_the_missing_permission(mock):
-    msgs = check(mock, {"zones": "alpha.example", "include_rum_performance": "1"}, token=NOACCT)
+def test_check_names_the_missing_permission_as_a_warning(mock):
+    warnings = []
+    assert cc.check_availability(cc.CloudflareClient(NOACCT, mock.base), "alpha.example",
+                                 cc.Options.from_stanza({"include_rum_performance": "1"}), warnings=warnings) == []
+    msgs = warnings
     assert len(msgs) == 1 and msgs[0].startswith("Web Analytics performance and Core Web Vitals: not available for "
-                                                 "alpha.example (the token cannot see any account")
+                                                 "alpha.example (Web Analytics could not be read for account "
+                                                 "acc0acc0acc0acc0acc0acc0acc0acc0")
+    assert "Account Analytics > Read" in msgs[0]
 
 
 def test_check_raises_when_cloudflare_cannot_be_reached():

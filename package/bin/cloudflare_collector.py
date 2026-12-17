@@ -21,6 +21,7 @@ removes it, including from error text Cloudflare (or anything else) echoes.
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -65,6 +66,10 @@ EVENT_FIELDS = ("hour", "site", "basis", "sampled", "dimension", "value", "reque
 
 class CloudflareError(Exception):
     """An error from Cloudflare or the add-on's own checks; safe to log after redaction."""
+
+
+class NotOnPlan(CloudflareError):
+    """A dataset the account or zone does not provide (not a permission problem)."""
 
 
 # ---- API base (the mock-upstream seam) ----
@@ -248,6 +253,7 @@ class CloudflareClient:
         self.base = (base or api_base()).rstrip("/")
         self.session = session or requests.Session()
         self.timeout = timeout
+        self._zone_accounts = None
 
     def _headers(self):
         return {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"}
@@ -272,17 +278,34 @@ class CloudflareClient:
             raise CloudflareError("HTTP %s: %s" % (response.status_code, self._messages(data.get("errors") or [])))
         return data
 
-    def zones(self):
-        """{zone name: zone tag} for every zone the token can see, following every page."""
-        tags, page = {}, 1
+    def zone_index(self):
+        """{zone name: (zone tag, account id or "")} for every zone the token can see, following every page.
+
+        GET /zones carries each zone's account.id, which Web Analytics needs: a token
+        scoped to zones often cannot list accounts at all (GET /accounts answers 0).
+        """
+        index, page = {}, 1
         while True:
             data = self.get("/zones?per_page=%d&page=%d" % (ZONES_PER_PAGE, page))
             for z in data.get("result") or []:
-                tags[z["name"].lower()] = z["id"]
+                index[z["name"].lower()] = (z["id"], str((z.get("account") or {}).get("id") or "").lower())
             info = data.get("result_info") or {}
             if page >= (info.get("total_pages") or 1):
-                return tags
+                return index
             page += 1
+
+    def zones(self):
+        """{zone name: zone tag} for every zone the token can see. Remembers each zone's account for
+        zone_accounts(), so a run lists the zones once."""
+        index = self.zone_index()
+        self._zone_accounts = {name: acct for name, (_tag, acct) in index.items()}
+        return {name: tag for name, (tag, _acct) in index.items()}
+
+    def zone_accounts(self):
+        """{zone name: account id} from the last zones() call (or a new one); "" when /zones gave none."""
+        if self._zone_accounts is None:
+            self.zones()
+        return dict(self._zone_accounts)
 
     def verify(self):
         """The token's status from /user/tokens/verify ("active" when it can be used)."""
@@ -560,6 +583,26 @@ def run_input(client, input_name, zones_text, options, checkpoints, write, log, 
 
 
 # ---- Web Analytics (RUM), account scoped ----
+NO_ACCOUNT = ("the token cannot see any account; Web Analytics needs the permission "
+              "Account > Account Analytics > Read")
+NO_SITE = "no Web Analytics site found for this zone (or no page loads in 7 days)"
+
+
+def _say(log, level, msg, *args):
+    if log:
+        getattr(log, level)(msg, *args)
+
+
+def parse_accounts(text):
+    """rum_account_tag: account ids separated by commas or spaces, lower-cased and unique (one id still works)."""
+    out = []
+    for a in (text or "").replace(",", " ").split():
+        a = a.strip().lower()
+        if a and a not in out:
+            out.append(a)
+    return out
+
+
 def _explicit_sites(options):
     """[(zone or tag, site tag)] from rum_site_tags: "tag" or "zone=tag", comma separated."""
     out = []
@@ -572,28 +615,140 @@ def _explicit_sites(options):
     return out
 
 
-def discover_rum(client, sites, visible, options, log):
-    """(account, [(zone, site tag)], reason). reason is None on success, else why Web Analytics is unavailable."""
-    account = (options.rum_account_tag or "").strip()
-    explicit = _explicit_sites(options)
+class AccountSettings:
+    """Q_ACCOUNT_SETTINGS per account, read once per run (a failure is remembered and raised again)."""
+
+    def __init__(self, client):
+        self.client = client
+        self._cache = {}
+
+    def get(self, account):
+        if account not in self._cache:
+            try:
+                self._cache[account] = (self.client.graphql(cd.Q_ACCOUNT_SETTINGS, {"a": account}, "accounts") or {},
+                                        None)
+            except Exception as exc:
+                self._cache[account] = (None, exc)
+        settings, exc = self._cache[account]
+        if exc is not None:
+            raise exc
+        return settings
+
+
+def rum_accounts(client, sites, options, log=None):
+    """(account ids to ask, {zone: account id}). The union, in this order, of the rum_account_tag list,
+    the account of every chosen zone (from GET /zones) and whatever GET /accounts lists (a failure or an
+    empty answer there is normal for a zone-scoped token and is ignored)."""
+    by_zone = client.zone_accounts()
+    zone_account = {z: by_zone[z] for z in sites if by_zone.get(z)}
+    accounts = parse_accounts(options.rum_account_tag)
+    for a in sorted(set(zone_account.values())):
+        if a not in accounts:
+            accounts.append(a)
     try:
-        if not account:
-            accounts = client.accounts()
-            if not accounts:
-                return None, [], ("the token cannot see any account; Web Analytics needs the permission "
-                                  "Account > Account Analytics > Read")
-            account = accounts[0]
-        if explicit:
-            return account, [(z, t) for z, t in explicit if z in sites or z == t], None
-        found = []
-        for a in ([account] if options.rum_account_tag else client.accounts()):
-            for zone, tag, _host in cd.map_rum_sites(client.rum_sites(a), {z: visible[z] for z in sites}):
-                found.append((zone, tag, a))
-        if found:
-            account = found[0][2]
-        return account, [(z, t) for z, t, a in found if a == account], None
+        listed = client.accounts()
     except (CloudflareError, requests.RequestException) as exc:
-        return None, [], "Web Analytics discovery failed: %s" % str(exc)[:200]
+        _say(log, "debug", "GET /accounts not usable (ignored): %s", str(exc)[:200])
+        listed = []
+    for a in listed:
+        if a.lower() not in accounts:
+            accounts.append(a.lower())
+    return accounts, zone_account
+
+
+def _sites_from_pageloads(client, account, settings, zone_tags, now):
+    """[(zone, site tag)] from the account's page loads in the last RUM_DISCOVERY_DAYS days (limited to what
+    the account keeps), grouped by siteTag and requestHost. A site loaded on hosts of several zones goes to
+    the zone with the most page loads."""
+    lim = (settings or {}).get(cd.RUM_PAGELOAD)
+    ok, why = _usable(lim)
+    if not ok:
+        raise NotOnPlan("%s %s" % (cd.RUM_PAGELOAD, why))
+    end = now.replace(second=0, microsecond=0)
+    # Five minutes inside notOlderThan, as our clock and Cloudflare's differ a little.
+    oldest = now - timedelta(seconds=int(lim["notOlderThan"])) + timedelta(minutes=5)
+    oldest = oldest.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    start = max(end - timedelta(days=cd.RUM_DISCOVERY_DAYS), oldest)
+    step = timedelta(seconds=max(3600, int(lim["maxDuration"])))
+    counts = {}  # (site tag, host) -> page loads
+    s = start
+    while s < end:
+        e = min(s + step, end)
+        for row in client.graphql(cd.Q_RUM_SITES, {"a": account, "s": iso(s), "e": iso(e)}, "accounts") or []:
+            d = row.get("dimensions") or {}
+            key = (d.get("siteTag"), str(d.get("requestHost") or "").lower())
+            if key[0] and key[1]:
+                counts[key] = counts.get(key, 0) + int(row.get("count") or 0)
+        s = e
+    per_zone = {}  # (site tag, zone) -> page loads
+    for zone, tag, host in cd.map_rum_sites([{"site_tag": t, "host": h} for t, h in counts], zone_tags):
+        per_zone[(tag, zone)] = per_zone.get((tag, zone), 0) + counts[(tag, host)]
+    best = {}
+    for (tag, zone), n in sorted(per_zone.items()):
+        if tag not in best or n > best[tag][1]:
+            best[tag] = (zone, n)
+    return sorted((zone, tag) for tag, (zone, _n) in best.items())
+
+
+def discover_rum(client, sites, visible, options, log, settings=None, now=None):
+    """([(zone, site tag, account)], {zone: reason}, reason).
+
+    Every account in rum_accounts() is asked, so zones in different accounts are all found. Per account the
+    sites come from /rum/site_info/list or, when that is refused (it needs Account Settings Read), from the
+    account's page loads. A failing account is logged and only its own zones are marked unavailable.
+    The dict gives the reason for each chosen zone with no site; reason is set only when there is no
+    account to ask at all.
+    """
+    settings = settings or AccountSettings(client)
+    now = now or datetime.now(timezone.utc)
+    explicit = _explicit_sites(options)
+    by_zone = client.zone_accounts()
+    if explicit:
+        listed = parse_accounts(options.rum_account_tag)
+        found, skipped = [], {}
+        for z, t in explicit:
+            if z != t and z not in sites:
+                continue
+            account = by_zone.get(z) if z in sites else None
+            if not account and len(listed) == 1:
+                account = listed[0]
+            if not account:
+                why = ("rum_site_tags entry for %s skipped: its zone's account is unknown; set exactly one "
+                       "Web Analytics account tag" % z)
+                _say(log, "warning", "%s", why)
+                skipped[z] = why
+                continue
+            if (z, t, account) not in found:
+                found.append((z, t, account))
+        have = {z for z, _t, _a in found}
+        return found, {z: skipped.get(z, NO_SITE) for z in sites if z not in have}, None
+    accounts, zone_account = rum_accounts(client, sites, options, log)
+    if not accounts:
+        return [], {z: NO_ACCOUNT for z in sites}, NO_ACCOUNT
+    zone_tags = {z: visible[z] for z in sites}
+    found, failed = [], {}
+    for account in accounts:
+        try:
+            try:
+                pairs = [(z, t) for z, t, _h in cd.map_rum_sites(client.rum_sites(account), zone_tags)]
+            except (CloudflareError, requests.RequestException) as exc:
+                _say(log, "info", "account=%s Web Analytics site list refused (%s); finding sites from page loads",
+                     account, str(exc)[:120])
+                pairs = _sites_from_pageloads(client, account, settings.get(account), zone_tags, now)
+        except NotOnPlan as exc:
+            failed[account] = "Web Analytics not available for account %s: %s" % (account, str(exc)[:200])
+            _say(log, "info", "%s", failed[account])
+            continue
+        except Exception as exc:  # one account failing must not stop the others
+            failed[account] = ("Web Analytics could not be read for account %s: %s (the token needs "
+                               "Account > Account Analytics > Read for it)" % (account, str(exc)[:200]))
+            _say(log, "warning", "%s", failed[account])
+            continue
+        for z, t in pairs:
+            if not [1 for fz, ft, _a in found if (fz, ft) == (z, t)]:
+                found.append((z, t, account))
+    have = {z for z, _t, _a in found}
+    return sorted(found), {z: failed.get(zone_account.get(z), NO_SITE) for z in sites if z not in have}, None
 
 
 def run_rum(client, input_name, sites, visible, options, checkpoints, write, log, now, include, exclude):
@@ -601,27 +756,38 @@ def run_rum(client, input_name, sites, visible, options, checkpoints, write, log
     failed = 0
     wanted = [(f, n) for f, n in (("include_rum_pageload", "rum_pageload"),
                                   ("include_rum_performance", "rum_performance")) if getattr(options, f)]
-    account, rum_sites, reason = discover_rum(client, sites, visible, options, log)
+    settings = AccountSettings(client)
+    try:
+        rum_sites, missing, reason = discover_rum(client, sites, visible, options, log, settings, now)
+    except Exception as exc:
+        rum_sites, missing, reason = [], {}, "Web Analytics discovery failed: %s" % str(exc)[:200]
+        missing = {z: reason for z in sites}
     if reason:
         log.warning("input=%s Web Analytics unavailable: %s", input_name, reason)
         if options.include_availability:
             write([cd.availability_event(z, ds, n, False, reason, None, now, scope="account")
                    for z in sites for f, n in wanted for ds in _rum_datasets(n)], cd.SOURCETYPES["availability"])
         return 0
-    try:
-        acct = client.graphql(cd.Q_ACCOUNT_SETTINGS, {"a": account}, "accounts") or {}
-    except Exception as exc:
-        log.warning("input=%s Web Analytics settings could not be read: %s", input_name, str(exc)[:200])
-        return 1
-    with_site = {z for z, _ in rum_sites}
     for z in sites:
-        if z not in with_site:
-            log.info("zone=%s Web Analytics skipped: no Web Analytics site for this zone", z)
+        if z in missing:
+            log.info("zone=%s Web Analytics skipped: %s", z, missing[z])
             if options.include_availability:
-                write([cd.availability_event(z, ds, n, False, "Web Analytics not enabled for this zone", None, now,
-                                             scope="account") for f, n in wanted for ds in _rum_datasets(n)],
-                      cd.SOURCETYPES["availability"])
-    for zone, tag in rum_sites:
+                write([cd.availability_event(z, ds, n, False, missing[z], None, now, scope="account")
+                       for f, n in wanted for ds in _rum_datasets(n)], cd.SOURCETYPES["availability"])
+    bad_accounts = set()
+    for zone, tag, account in rum_sites:
+        try:
+            acct = settings.get(account)
+        except Exception as exc:
+            why = "Web Analytics settings could not be read for account %s: %s" % (account, str(exc)[:200])
+            if account not in bad_accounts:
+                bad_accounts.add(account)
+                failed += 1
+                log.warning("input=%s %s", input_name, why)
+            if options.include_availability:
+                write([cd.availability_event(zone, ds, n, False, why, None, now, scope="account")
+                       for f, n in wanted for ds in _rum_datasets(n)], cd.SOURCETYPES["availability"])
+            continue
         for flag, name in wanted:
             for ds in _rum_datasets(name):
                 ok, why = _usable(acct.get(ds))
@@ -676,12 +842,30 @@ def _rum_set(client, input_name, zone, tag, account, ds, settings, options, chec
 
 
 # ---- Save-time check (the input page's validator) ----
-def check_availability(client, zones_text, options, max_zones=50):
-    """Messages for each ticked 1.1.0 data set that NO chosen zone can provide; [] when all are fine.
+ACCOUNT_ID = re.compile(r"^[0-9a-f]{32}$")
 
-    Raises CloudflareError or requests exceptions when Cloudflare cannot be asked;
-    the caller then warns instead of refusing.
+
+def invalid_account_tags(text):
+    """A message if rum_account_tag holds anything that is not a 32-hex Cloudflare account id, else None.
+    The value itself is not echoed (a pasted token must not end up in a message)."""
+    bad = [i + 1 for i, a in enumerate(parse_accounts(text)) if not ACCOUNT_ID.match(a)]
+    if bad:
+        return ("rum_account_tag: entr%s %s %s not a Cloudflare account id (32 hexadecimal characters)"
+                % ("y" if len(bad) == 1 else "ies", ", ".join(map(str, bad)), "is" if len(bad) == 1 else "are"))
+    return None
+
+
+def check_availability(client, zones_text, options, max_zones=50, warnings=None):
+    """Refusals: one message for each ticked zone data set (request details, paths) that NO chosen zone's
+    plan provides; [] when all are fine.
+
+    The Web Analytics sets are never refused: whether a site is found depends on discovery, permissions
+    and recent page loads, none of which make the input invalid. Their per-zone problems are appended to
+    `warnings` (a list, if given) for the caller to log; the run reports them again in the log and in
+    the availability events. Raises CloudflareError or requests exceptions when the zones cannot be
+    listed; the caller then warns instead of refusing.
     """
+    warnings = warnings if warnings is not None else []
     zone_sets = [f for f in ("include_request_details", "include_paths") if getattr(options, f)]
     rum_sets = [f for f in ("include_rum_pageload", "include_rum_performance") if getattr(options, f)]
     if not zone_sets and not rum_sets:
@@ -705,29 +889,52 @@ def check_availability(client, zones_text, options, max_zones=50):
                 provided.setdefault(f, []).append(site)
             else:
                 reasons.setdefault(f, {})[site] = why
-    if rum_sets:
-        seen = [s for s in sites if s in visible]
-        account, rum_sites, reason = discover_rum(client, seen, visible, options, None)
-        if reason:
-            for f in rum_sets:
-                reasons[f] = {s: reason for s in sites}
-        else:
-            acct = client.graphql(cd.Q_ACCOUNT_SETTINGS, {"a": account}, "accounts") or {}
-            with_site = {z for z, _ in rum_sites}
-            for f in rum_sets:
-                name = "rum_pageload" if f == "include_rum_pageload" else "rum_performance"
-                for site in sites:
-                    if site not in with_site:
-                        reasons.setdefault(f, {})[site] = "Web Analytics not enabled"
-                        continue
-                    bad = [why for ok, why in (_usable(acct.get(ds)) for ds in _rum_datasets(name)) if not ok]
-                    if bad:
-                        reasons.setdefault(f, {})[site] = bad[0]
-                    else:
-                        provided.setdefault(f, []).append(site)
+    try:
+        _check_rum(client, rum_sets, sites, visible, options, reasons, provided)
+    except Exception as exc:  # discovery must never block a save
+        warnings.append("Web Analytics could not be checked: %s: %s" % (type(exc).__name__, str(exc)[:200]))
     out = []
-    for f in zone_sets + rum_sets:
+    for f in zone_sets:
         if not provided.get(f):
             detail = ", ".join("%s (%s)" % (z, r) for z, r in sorted(reasons.get(f, {}).items())) or "no zones"
             out.append("%s: not available for %s" % (SET_LABELS[f], detail))
+    for f in rum_sets:
+        for z, r in sorted(reasons.get(f, {}).items()):
+            warnings.append("%s: not available for %s (%s)" % (SET_LABELS[f], z, r))
     return out
+
+
+def _check_rum(client, rum_sets, sites, visible, options, reasons, provided):
+    """Fills reasons and provided for the Web Analytics sets, per zone."""
+    if rum_sets:
+        seen = [s for s in sites if s in visible]
+        settings = AccountSettings(client)
+        rum_sites, missing, reason = discover_rum(client, seen, visible, options, None, settings)
+        for f in rum_sets:
+            name = "rum_pageload" if f == "include_rum_pageload" else "rum_performance"
+            for site in sites:
+                if reason:
+                    reasons.setdefault(f, {})[site] = reason
+                    continue
+                if site not in visible:
+                    reasons.setdefault(f, {})[site] = "zone not visible to the token"
+                    continue
+                accounts = sorted({a for z, _t, a in rum_sites if z == site})
+                if not accounts:
+                    reasons.setdefault(f, {})[site] = missing.get(site, NO_SITE)
+                    continue
+                first_bad = None
+                for a in accounts:  # provided if any of the zone's sites' accounts offers every dataset
+                    try:
+                        acct = settings.get(a)
+                    except (CloudflareError, requests.RequestException) as exc:
+                        first_bad = first_bad or ("Web Analytics settings could not be read for account %s: %s"
+                                                  % (a, str(exc)[:200]))
+                        continue
+                    bad = [why for ok, why in (_usable(acct.get(ds)) for ds in _rum_datasets(name)) if not ok]
+                    if not bad:
+                        provided.setdefault(f, []).append(site)
+                        break
+                    first_bad = first_bad or bad[0]
+                else:
+                    reasons.setdefault(f, {})[site] = first_bad

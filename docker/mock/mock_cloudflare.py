@@ -90,21 +90,34 @@ VOCAB = {
     "clientDeviceType": ["desktop", "mobile", "tablet"],
 }
 
-# Web Analytics: one account; sites for alpha (by zone tag) and bravo (by host only),
-# and one for a zone the token cannot see. Tokens starting "cftoknoacct" see no account.
+# Web Analytics across two accounts, as on 17 Dec 2026 (zones split between two Cloudflare accounts).
+# - ACCOUNT holds alpha, broken and charlie. Its /rum/site_info/list works: a site for alpha (by zone tag)
+#   and one for a host in no configured zone.
+# - ACCOUNT_B holds bravo, delta and echo. Its /rum/site_info/list answers 403 (it needs Account Settings
+#   Read), so its sites are only found from page loads: a site loaded on www.bravo.example and bravo.example.
+# GET /accounts lists ACCOUNT only; tokens starting "cftoknolist" list none (as the real token does) and
+# tokens starting "cftoknoacct" see no account at all. Each zone carries its account.id in GET /zones.
+# The "_" keys are the mock's own truth and are never served.
 ACCOUNT = "acc0acc0acc0acc0acc0acc0acc0acc0"
+ACCOUNT_B = "e487e487e487e487e487e487e487e487"
+ACCOUNTS = (ACCOUNT, ACCOUNT_B)
+ZONE_ACCOUNT = {"alpha.example": ACCOUNT, "broken.example": ACCOUNT, "charlie.example": ACCOUNT,
+                "bravo.example": ACCOUNT_B, "delta.example": ACCOUNT_B, "echo.example": ACCOUNT_B}
+SITE_INFO_REFUSED = {ACCOUNT_B}
 RUM_SETTINGS = {
     "rumPageloadEventsAdaptiveGroups": {"enabled": True, "maxDuration": DAY, "notOlderThan": 7 * DAY},
     "rumPerformanceEventsAdaptiveGroups": {"enabled": True, "maxDuration": DAY, "notOlderThan": 7 * DAY},
     "rumWebVitalsEventsAdaptiveGroups": {"enabled": True, "maxDuration": DAY, "notOlderThan": 7 * DAY},
 }
+ACCOUNT_RUM_SETTINGS = {}  # per-account overrides of RUM_SETTINGS (tests set them)
 RUM_SITES = [
     {"site_tag": "s1t1s1t1s1t1s1t1s1t1s1t1s1t1s1t1", "host": "alpha.example",
-     "ruleset": {"zone_tag": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}, "_zone": "alpha.example"},
+     "ruleset": {"zone_tag": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}, "_zone": "alpha.example", "_account": ACCOUNT,
+     "_hosts": ["alpha.example"]},
     {"site_tag": "s2t2s2t2s2t2s2t2s2t2s2t2s2t2s2t2", "host": "www.bravo.example", "ruleset": {},
-     "_zone": "bravo.example"},
+     "_zone": "bravo.example", "_account": ACCOUNT_B, "_hosts": ["www.bravo.example", "bravo.example"]},
     {"site_tag": "s9t9s9t9s9t9s9t9s9t9s9t9s9t9s9t9", "host": "elsewhere.example", "ruleset": {},
-     "_zone": "elsewhere.example"},
+     "_zone": "elsewhere.example", "_account": ACCOUNT, "_hosts": ["elsewhere.example"]},
 ]
 BY_TAG = {tag: (name, limits) for name, tag, limits in ZONES}
 COUNTRIES = ["GB", "US", "DE", "FR", "JP", "BR", "IN", "XX"]
@@ -210,13 +223,14 @@ def _vocab(dim, zone):
     return VOCAB.get(dim, ["x"])
 
 
-def generic_rows(zone, query, dataset, periods, pdim):
-    """Rows for any adaptive or RUM query: every combination of the requested dimensions, per period."""
+def generic_rows(zone, query, dataset, periods, pdim, hosts=None):
+    """Rows for any adaptive or RUM query: every combination of the requested dimensions, per period.
+    hosts: the requestHost values of a Web Analytics site (else www.<zone>)."""
     dims = [d for d in _block(query, "dimensions") if d != pdim]
     sums, avgs, quants = _block(query, "sum"), _block(query, "avg"), _block(query, "quantiles")
     combos = [[]]
     for d in dims:
-        combos = [c + [(d, v)] for c in combos for v in _vocab(d, zone)]
+        combos = [c + [(d, v)] for c in combos for v in (hosts if hosts and d == "requestHost" else _vocab(d, zone))]
     rows = []
     for p in periods:
         pv = _period_value(pdim, p)
@@ -309,16 +323,20 @@ def account_graphql(query, flat, v, auth_header, now):
     account, site = v.get("a"), v.get("t")
     rec = {"kind": "rum_settings" if "settings{" in flat else "rum", "account": account, "site_tag": site,
            "s": v.get("s"), "e": v.get("e"), "query": query}
-    if not _account_ok(auth_header) or account != ACCOUNT:
+    if not _account_ok(auth_header) or account not in ACCOUNTS:
         return _error("not authorized for that account"), rec
+    settings = ACCOUNT_RUM_SETTINGS.get(account, RUM_SETTINGS)
     if "settings{" in flat:
-        return {"data": {"viewer": {"accounts": [{"settings": RUM_SETTINGS}]}}, "errors": None}, rec
+        return {"data": {"viewer": {"accounts": [{"settings": settings}]}}, "errors": None}, rec
     dataset = next((d for d in RUM_SETTINGS if d + "(" in query), None)
     if not dataset:
         return _error("unknown query"), rec
     if "siteTag:$t" not in flat:
+        if sorted(_block(query, "dimensions")) == ["requestHost", "siteTag"]:
+            return rum_sites_by_pageload(query, v, account, dataset, rec, now)
         return _error("the mock needs a siteTag filter"), rec
-    sites = {s["site_tag"]: s for s in RUM_SITES}
+    # As Cloudflare does: a site tag of another account matches nothing in this one.
+    sites = {s["site_tag"]: s for s in RUM_SITES if s["_account"] == account}
     if site not in sites:
         return {"data": {"viewer": {"accounts": [{dataset: []}]}}, "errors": None}, rec
     rec["zone"] = sites[site]["_zone"]
@@ -326,16 +344,31 @@ def account_graphql(query, flat, v, auth_header, now):
         start, end = _parse(v["s"]), _parse(v["e"])
     except (KeyError, ValueError):
         return _error("bad time variables"), rec
-    err = _window_error(RUM_SETTINGS[dataset], start, end, now)
+    err = _window_error(settings[dataset], start, end, now)
     if err:
         return _error(err), rec
     dims = _block(query, "dimensions")
     pdim = _period_dim(dims)
     periods = _periods(start, end, now, PERIOD_S[pdim])
-    groups = generic_rows(sites[site]["_zone"], query, dataset, periods, pdim)
+    groups = generic_rows(sites[site]["_zone"], query, dataset, periods, pdim, hosts=sites[site]["_hosts"])
     with LOCK:
         SERVED.extend({"zone": sites[site]["_zone"], "dataset": dataset, "granularity": pdim, "hour": p.strftime(ISO),
                        "dims": sorted(d for d in dims if d != pdim)} for p in periods)
+    return {"data": {"viewer": {"accounts": [{dataset: groups}]}}, "errors": None}, rec
+
+
+def rum_sites_by_pageload(query, v, account, dataset, rec, now):
+    """Page loads of one account grouped by siteTag and requestHost (site discovery without site_info)."""
+    rec["kind"] = "rum_sites"
+    try:
+        start, end = _parse(v["s"]), _parse(v["e"])
+    except (KeyError, ValueError):
+        return _error("bad time variables"), rec
+    err = _window_error(ACCOUNT_RUM_SETTINGS.get(account, RUM_SETTINGS)[dataset], start, end, now)
+    if err:
+        return _error(err), rec
+    groups = [{"count": 10 + i, "dimensions": {"siteTag": s["site_tag"], "requestHost": h}}
+              for s in RUM_SITES if s["_account"] == account for i, h in enumerate(s["_hosts"])]
     return {"data": {"viewer": {"accounts": [{dataset: groups}]}}, "errors": None}, rec
 
 
@@ -376,6 +409,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/_mock/requests":
             with LOCK:
                 return self._send(200, list(REQUESTS))
+        if url.path == "/_mock/rum_truth":  # which account each site really is in; never served to the add-on
+            return self._send(200, {s["site_tag"]: s["_account"] for s in RUM_SITES})
         if url.path == "/_mock/zones":
             return self._send(200, {name: tag for name, tag, _ in ZONES})
         if url.path in ("/healthz", "/"):
@@ -392,17 +427,19 @@ class Handler(BaseHTTPRequestHandler):
             self._record({"path": url.path, "auth_ok": ok})
             if not ok:
                 return self._send(403, {"success": False, "errors": [{"code": 9109, "message": "Unauthorized"}]})
-            result = [{"id": ACCOUNT, "name": "Mock account"}] if _account_ok(auth) else []
+            listed = _account_ok(auth) and not auth[len("Bearer "):].startswith("cftoknolist")
+            result = [{"id": ACCOUNT, "name": "Mock account"}] if listed else []
             return self._send(200, {"success": True, "errors": [], "result": result,
                                     "result_info": {"page": 1, "per_page": 50, "count": len(result),
                                                     "total_count": len(result), "total_pages": 1}})
         m = re.match(r"^/client/v4/accounts/([^/]+)/rum/site_info/list$", url.path)
         if m:
-            self._record({"path": "/client/v4/accounts/:id/rum/site_info/list", "auth_ok": ok})
-            if not _account_ok(auth) or m.group(1) != ACCOUNT:
+            self._record({"path": "/client/v4/accounts/:id/rum/site_info/list", "auth_ok": ok, "account": m.group(1)})
+            if not _account_ok(auth) or m.group(1) not in ACCOUNTS or m.group(1) in SITE_INFO_REFUSED:
                 return self._send(403, {"success": False, "errors": [{"code": 10000,
                                                                        "message": "Authentication error"}]})
-            sites = [{k: v for k, v in s.items() if not k.startswith("_")} for s in RUM_SITES]
+            sites = [{k: v for k, v in s.items() if not k.startswith("_")} for s in RUM_SITES
+                     if s["_account"] == m.group(1)]
             return self._send(200, {"success": True, "errors": [], "result": sites,
                                     "result_info": {"page": 1, "per_page": 50, "count": len(sites),
                                                     "total_count": len(sites), "total_pages": 1}})
@@ -415,7 +452,9 @@ class Handler(BaseHTTPRequestHandler):
             total_pages = (len(ZONES) + per - 1) // per
             chunk = ZONES[(page - 1) * per: page * per]
             return self._send(200, {"success": True, "errors": [],
-                                    "result": [{"id": tag, "name": name, "status": "active"} for name, tag, _ in chunk],
+                                    "result": [{"id": tag, "name": name, "status": "active",
+                                                "account": {"id": ZONE_ACCOUNT[name], "name": "Mock " + ZONE_ACCOUNT[name][:4]}}
+                                               for name, tag, _ in chunk],
                                     "result_info": {"page": page, "per_page": per, "count": len(chunk),
                                                     "total_count": len(ZONES), "total_pages": total_pages}})
         self._send(404, {"success": False, "errors": [{"message": "not found"}]})
