@@ -12,7 +12,7 @@ import cloudflare_collector as cc
 
 TOKEN = "cftokUNITtestTOKEN0123456789abcdef"
 INPUT = "cloudflare_traffic://unit"
-GOOD = ["alpha.example", "bravo.example", "charlie.example", "delta.example"]
+GOOD = ["alpha.example", "bravo.example", "charlie.example", "delta.example", "echo.example"]
 BROKEN = "broken.example"
 
 
@@ -23,6 +23,7 @@ class Journal:
         self.log = []
         self.state = {}
         self.events = []
+        self.sourcetypes = []
 
     def get(self, key):
         return self.state.get(key)
@@ -31,9 +32,10 @@ class Journal:
         self.log.append(("checkpoint", key, value))
         self.state[key] = value
 
-    def write(self, events):
+    def write(self, events, sourcetype=cc.SOURCETYPE):
         for e in events:
-            self.log.append(("event", e["site"], e["hour"]))
+            self.log.append(("event", e["site"], e.get("hour") or e.get("period_start")))
+            self.sourcetypes.append(sourcetype)
         self.events.extend(events)
 
 
@@ -86,7 +88,7 @@ def test_zones_follows_every_page(mock):
 def test_star_collects_every_visible_zone(mock):
     journal, (done, failed) = run(mock, "*")
     assert {e["site"] for e in journal.events} == set(GOOD)
-    assert (done, failed) == (4, 1)
+    assert (done, failed) == (5, 1)
 
 
 def test_named_zones_only(mock):

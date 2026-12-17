@@ -1,0 +1,140 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: availability</label>
+<description>Which data sets each zone's plan provides.</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: availability",
+ "description": "Which data sets each zone's plan provides.",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_availability` | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_kpi_unavail": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_availability` site=\"$site$\" | stats latest(available) as available by site data_set | where available=\"false\" | stats count as Unavailable",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_table": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_availability` site=\"$site$\" | stats latest(available) as Available latest(reason) as Reason latest(max_duration) as \"Max window (s)\" latest(not_older_than) as \"History (s)\" latest(_time) as Checked by site data_set cloudflare_dataset | eval Checked=strftime(Checked, \"%Y-%m-%d %H:%M\") | rename site as Site, data_set as \"Data set\", cloudflare_dataset as \"Cloudflare dataset\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "v_note": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "From the input's *Availability events* tick-box: one event per zone, data set and run. If this is empty, tick it on an input. Unavailable sets are skipped by the input, with the reason in its log."
+   }
+  },
+  "kpi_unavail": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_unavail"
+   },
+   "title": "Unavailable (zone, data set) pairs, latest run"
+  },
+  "table": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_table"
+   },
+   "title": "Latest availability by zone and data set"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 680,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "v_note",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 80
+    }
+   },
+   {
+    "item": "kpi_unavail",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 80,
+     "w": 1440,
+     "h": 120
+    }
+   },
+   {
+    "item": "table",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 200,
+     "w": 1440,
+     "h": 480
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

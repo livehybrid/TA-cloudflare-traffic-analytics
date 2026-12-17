@@ -26,6 +26,9 @@ from urllib.parse import urlparse
 
 import requests
 
+import cloudflare_datasets as cd
+import cloudflare_sanitise as cs
+
 DEFAULT_API_ORIGIN = "https://api.cloudflare.com"
 API_PATH = "/client/v4"
 API_BASE_FILE = "cloudflare_api_base"
@@ -38,7 +41,7 @@ SOURCETYPE = "cloudflare:traffic:hourly"
 ISO = "%Y-%m-%dT%H:%M:%SZ"
 
 Q_SETTINGS = """query($z:String!){viewer{zones(filter:{zoneTag:$z}){settings{
-  httpRequests1hGroups{maxDuration notOlderThan} httpRequestsAdaptiveGroups{maxDuration notOlderThan}}}}}"""
+  httpRequests1hGroups{enabled maxDuration notOlderThan} httpRequestsAdaptiveGroups{enabled maxDuration notOlderThan}}}}}"""
 Q_HOURLY = """query($z:String!,$s:Time!,$e:Time!){viewer{zones(filter:{zoneTag:$z}){
   httpRequests1hGroups(limit:1000, orderBy:[datetime_ASC], filter:{datetime_geq:$s, datetime_lt:$e}){
     dimensions{datetime} uniq{uniques}
@@ -185,17 +188,19 @@ def device_events(site, groups):
 
 
 def event_json(event):
-    """One event as compact JSON with "hour" first (props.conf reads the timestamp from it)."""
-    ordered = {"hour": event["hour"]}
-    ordered.update((k, v) for k, v in event.items() if k != "hour")
+    """One event as compact JSON with its time first: "hour" for the 1.0.0 sourcetype, "period_start" for the
+    others (props.conf reads the timestamp from it)."""
+    first = "hour" if "hour" in event else "period_start"
+    ordered = {first: event[first]}
+    ordered.update((k, v) for k, v in event.items() if k != first)
     return json.dumps(ordered, separators=(",", ":"))
 
 
-def hours_to_fetch(last_done, now):
+def hours_to_fetch(last_done, now, first_run_hours=FIRST_RUN_HOURS):
     """Closed hours not yet written for a zone: (start, end), or None."""
     end = (now - timedelta(hours=LAG_HOURS)).replace(minute=0, second=0, microsecond=0)
-    start = last_done + timedelta(hours=1) if last_done else end - timedelta(hours=FIRST_RUN_HOURS)
-    start = max(start, end - timedelta(hours=MAX_HOURS_PER_RUN))
+    start = last_done + timedelta(hours=1) if last_done else end - timedelta(hours=first_run_hours)
+    start = max(start, end - timedelta(hours=max(MAX_HOURS_PER_RUN, first_run_hours)))
     return (start, end) if start < end else None
 
 
@@ -284,17 +289,40 @@ class CloudflareClient:
         data = self.get("/user/tokens/verify")
         return str((data.get("result") or {}).get("status", ""))
 
-    def gql(self, query, zone, start=None, end=None):
-        variables = {"z": zone}
-        if start is not None:
-            variables.update(s=iso(start), e=iso(end))
+    def graphql(self, query, variables, scope="zones"):
+        """The first dataset node under viewer.<scope>[0], or [] (scope: zones or accounts)."""
         response = self.session.post(self.base + "/graphql", headers=self._headers(), timeout=self.timeout,
                                      data=json.dumps({"query": query, "variables": variables}))
         data = self._json(response)
         if data.get("errors"):
             raise CloudflareError("GraphQL: " + self._messages(data["errors"]))
-        zones = ((data.get("data") or {}).get("viewer") or {}).get("zones") or []
-        return next(iter(zones[0].values())) if zones else []
+        nodes = ((data.get("data") or {}).get("viewer") or {}).get(scope) or []
+        return next(iter(nodes[0].values())) if nodes else []
+
+    def gql(self, query, zone, start=None, end=None):
+        variables = {"z": zone}
+        if start is not None:
+            variables.update(s=iso(start), e=iso(end))
+        return self.graphql(query, variables, "zones")
+
+    def rum(self, query, account, site_tag, start, end):
+        return self.graphql(query, {"a": account, "t": site_tag, "s": iso(start), "e": iso(end)}, "accounts")
+
+    def accounts(self):
+        """[account id] the token can see (needs an account-level permission)."""
+        data = self.get("/accounts?per_page=50")
+        return [a["id"] for a in data.get("result") or [] if a.get("id")]
+
+    def rum_sites(self, account):
+        """Web Analytics sites of an account (/accounts/{id}/rum/site_info/list), every page."""
+        out, page = [], 1
+        while True:
+            data = self.get("/accounts/%s/rum/site_info/list?per_page=50&page=%d" % (account, page))
+            out += data.get("result") or []
+            info = data.get("result_info") or {}
+            if page >= (info.get("total_pages") or 1):
+                return out
+            page += 1
 
 
 def verify_token(token, base=None, session=None):
@@ -308,30 +336,183 @@ def verify_token(token, base=None, session=None):
     return None
 
 
-def collect_zone(client, site, tag, start, end, now, include_device=True):
+# ---- Input options (1.1.0). A stanza saved by 1.0.0 has none of the new keys. ----
+DEFAULTS = {
+    "include_totals": True, "include_exact_dimensions": True, "include_device": True,
+    "include_request_details": False, "include_paths": False, "include_path_host": False,
+    "include_rum_pageload": False, "include_rum_referer_path": False, "include_rum_performance": False,
+    "include_availability": False,
+    "granularity": "hour", "lookback_days": 7, "top_n_paths": 100,
+    "path_include_regex": "", "path_exclude_regex": "", "rum_account_tag": "", "rum_site_tags": "",
+}
+SET_LABELS = {
+    "include_totals": "Zone hourly totals", "include_exact_dimensions": "Exact dimensions",
+    "include_device": "Sampled device breakdown", "include_request_details": "Request details",
+    "include_paths": "Per-path requests", "include_rum_pageload": "Web Analytics page views",
+    "include_rum_performance": "Web Analytics performance and Core Web Vitals",
+}
+
+
+def _truthy(value, default):
+    if value is None or str(value).strip() == "":
+        return default
+    return str(value).strip().lower() in ("1", "true", "t", "yes", "y")
+
+
+class Options:
+    def __init__(self, **kw):
+        for k, v in DEFAULTS.items():
+            setattr(self, k, kw.get(k, v))
+
+    @classmethod
+    def from_stanza(cls, item):
+        """Options from an input stanza (strings, as splunkd passes them); missing keys take the 1.0.0 defaults."""
+        item = item or {}
+        kw = {}
+        for k, v in DEFAULTS.items():
+            raw = item.get(k)
+            if isinstance(v, bool):
+                kw[k] = _truthy(raw, v)
+            elif isinstance(v, int):
+                try:
+                    kw[k] = int(str(raw).strip()) if raw not in (None, "") else v
+                except ValueError:
+                    kw[k] = v
+            else:
+                kw[k] = str(raw).strip() if raw not in (None,) else v
+        if kw["granularity"] not in ("hour", "15m", "day"):
+            kw["granularity"] = "hour"
+        kw["lookback_days"] = max(1, min(kw["lookback_days"], 90))
+        kw["top_n_paths"] = max(1, min(kw["top_n_paths"], 1000))
+        return cls(**kw)
+
+    @property
+    def legacy(self):
+        return self.include_totals or self.include_exact_dimensions or self.include_device
+
+    @property
+    def any_rum(self):
+        return self.include_rum_pageload or self.include_rum_performance
+
+    def first_run_hours(self):
+        return self.lookback_days * 24
+
+
+def _as_options(value):
+    return value if isinstance(value, Options) else Options(include_device=bool(value))
+
+
+def zone_settings(client, tag):
     limits = client.gql(Q_SETTINGS, tag)
     if isinstance(limits, list):
         limits = limits[0] if limits else {}
+    return limits or {}
+
+
+def _usable(settings):
+    """(available, reason) for one dataset's settings node."""
+    if not settings:
+        return False, "not returned for this zone or account (plan or token)"
+    if settings.get("enabled") is False:
+        return False, "not enabled on this plan"
+    return True, "available"
+
+
+def collect_zone(client, site, tag, start, end, now, include_device=True, limits=None, options=None, log=None):
+    """The legacy (1.0.0) sets for one zone: hourly totals and exact maps, and the sampled device breakdown."""
+    options = options or Options(include_device=include_device)
+    limits = limits if limits is not None else zone_settings(client, tag)
     t, a = limits.get("httpRequests1hGroups"), limits.get("httpRequestsAdaptiveGroups")
-    if not t or (include_device and not a):
+    if not t or (options.include_device and not a):
         raise CloudflareError("no query limits returned; is the token scoped to this zone?")
     events = []
-    for s, e in slices(start, end, t["maxDuration"], t["notOlderThan"], now):
-        events += hourly_events(site, client.gql(Q_HOURLY, tag, s, e))
-    if include_device:
-        for s, e in slices(start, end, a["maxDuration"], a["notOlderThan"], now, cap_h=24):
-            events += device_events(site, client.gql(Q_DEVICE, tag, s, e))
+    if options.include_totals or options.include_exact_dimensions:
+        if _usable(t)[0]:
+            for s, e in slices(start, end, t["maxDuration"], t["notOlderThan"], now):
+                for ev in hourly_events(site, client.gql(Q_HOURLY, tag, s, e)):
+                    is_total = ev["dimension"] == "total"
+                    if (is_total and options.include_totals) or (not is_total and options.include_exact_dimensions):
+                        events.append(ev)
+        elif log:
+            log.info("zone=%s dataset=httpRequests1hGroups skipped: %s", site, _usable(t)[1])
+    if options.include_device:
+        if _usable(a)[0]:
+            for s, e in slices(start, end, a["maxDuration"], a["notOlderThan"], now, cap_h=24):
+                events += device_events(site, client.gql(Q_DEVICE, tag, s, e))
+        elif log:
+            log.info("zone=%s dataset=httpRequestsAdaptiveGroups (device) skipped: %s", site, _usable(a)[1])
     return events
 
 
-def run_input(client, input_name, zones_text, include_device, checkpoints, write, log, now=None):
+def _set_window(checkpoints, key, now, options):
+    last = checkpoints.get(key)
+    return cd.window(parse_iso(last) if last else None, now, options.granularity, options.lookback_days)
+
+
+def _zone_new_sets(client, input_name, site, tag, limits, options, checkpoints, write, log, now, include, exclude):
+    """Request details and per-path requests for one zone; each set is isolated and checkpointed on its own."""
+    failed = 0
+    a = limits.get("httpRequestsAdaptiveGroups")
+    for flag, name in (("include_request_details", "request_details"), ("include_paths", "paths")):
+        if not getattr(options, flag):
+            continue
+        try:
+            ok, reason = _usable(a)
+            if not ok:
+                log.info("zone=%s dataset=httpRequestsAdaptiveGroups (%s) skipped: %s", site, name, reason)
+                continue
+            key = checkpoint_key(input_name, site) + "__" + name
+            win = _set_window(checkpoints, key, now, options)
+            if not win:
+                continue
+            start, end = win
+            events = []
+            for s, e in cd.slices(start, end, a["maxDuration"], a["notOlderThan"], now, options.granularity):
+                if name == "request_details":
+                    for dim in cd.DETAIL_DIMENSIONS:
+                        events += cd.detail_events(site, options.granularity, dim,
+                                                   client.gql(cd.detail_query(dim, options.granularity), tag, s, e))
+                else:
+                    rows = client.gql(cd.paths_query(options.granularity, options.include_path_host), tag, s, e)
+                    totals = client.gql(cd.path_totals_query(options.granularity), tag, s, e)
+                    events += cd.path_events(site, options.granularity, rows, totals, options.top_n_paths,
+                                             include, exclude, options.include_path_host)
+            write(events, cd.SOURCETYPES[name])
+            step = timedelta(seconds=cd.period_seconds(options.granularity))
+            checkpoints.set(key, iso(end - step))
+            log.info("input=%s zone=%s set=%s wrote %d events for %s to %s", input_name, site, name, len(events),
+                     iso(start), iso(end))
+        except Exception as exc:  # one set failing must not stop the others
+            failed += 1
+            log.error("input=%s zone=%s set=%s failed: %s: %s", input_name, site, name, type(exc).__name__,
+                      str(exc)[:300])
+    return failed
+
+
+def _availability(site, limits, options, now):
+    out = []
+    t, a = limits.get("httpRequests1hGroups"), limits.get("httpRequestsAdaptiveGroups")
+    for flag, ds in (("include_totals", t), ("include_exact_dimensions", t), ("include_device", a),
+                     ("include_request_details", a), ("include_paths", a)):
+        if getattr(options, flag):
+            ok, reason = _usable(ds)
+            name = "httpRequests1hGroups" if ds is t else "httpRequestsAdaptiveGroups"
+            out.append(cd.availability_event(site, name, flag[len("include_"):], ok, reason, ds, now))
+    return out
+
+
+def run_input(client, input_name, zones_text, options, checkpoints, write, log, now=None):
     """Collect every zone of one input. Returns (zones done, zones failed).
 
+    options: an Options (or, as in 1.0.0, a bool for the device breakdown).
     checkpoints: get(key) -> str or None, and set(key, str).
-    write(events): writes the events and flushes them; the zone's checkpoint
-    is saved only after it returns, so an interrupted run re-reads the hour
-    rather than losing it.
+    write(events[, sourcetype]): writes the events and flushes them; a
+    checkpoint is saved only after it returns, so an interrupted run re-reads
+    the period rather than losing it.
     """
+    options = _as_options(options)
+    include = cs.compile_filter(options.path_include_regex)
+    exclude = cs.compile_filter(options.path_exclude_regex)
     wanted = parse_zones(zones_text)
     if not wanted:
         log.warning("input=%s has no zones", input_name)
@@ -343,21 +524,210 @@ def run_input(client, input_name, zones_text, include_device, checkpoints, write
         try:
             if site not in visible:
                 raise CloudflareError("zone not visible to the token")
-            key = checkpoint_key(input_name, site)
-            last = checkpoints.get(key)
             now_ = now or datetime.now(timezone.utc)
-            window = hours_to_fetch(parse_iso(last) if last else None, now_)
-            if not window:
+            key = checkpoint_key(input_name, site)
+            window = None
+            if options.legacy:
+                last = checkpoints.get(key)
+                window = hours_to_fetch(parse_iso(last) if last else None, now_, options.first_run_hours())
+            new_work = any(_set_window(checkpoints, checkpoint_key(input_name, site) + "__" + n, now_, options)
+                           for f, n in (("include_request_details", "request_details"), ("include_paths", "paths"))
+                           if getattr(options, f))
+            if not window and not new_work and not options.include_availability:
                 log.debug("input=%s zone=%s nothing new", input_name, site)
                 continue
-            start, end = window
-            events = collect_zone(client, site, visible[site], start, end, now_, include_device)
-            write(events)
-            checkpoints.set(key, iso(end - timedelta(hours=1)))
-            done += 1
-            log.info("input=%s zone=%s wrote %d events for %s to %s", input_name, site, len(events),
-                     iso(start), iso(end))
+            limits = zone_settings(client, visible[site])
+            if options.include_availability:
+                write(_availability(site, limits, options, now_), cd.SOURCETYPES["availability"])
+            if window:
+                start, end = window
+                events = collect_zone(client, site, visible[site], start, end, now_, limits=limits, options=options,
+                                      log=log)
+                write(events)
+                checkpoints.set(key, iso(end - timedelta(hours=1)))
+                done += 1
+                log.info("input=%s zone=%s wrote %d events for %s to %s", input_name, site, len(events),
+                         iso(start), iso(end))
+            failed += _zone_new_sets(client, input_name, site, visible[site], limits, options, checkpoints, write,
+                                     log, now_, include, exclude)
         except Exception as exc:  # one zone failing must not stop the others
             failed += 1
             log.error("input=%s zone=%s failed: %s: %s", input_name, site, type(exc).__name__, str(exc)[:300])
+    if options.any_rum:
+        failed += run_rum(client, input_name, [s for s in sites if s in visible], visible, options, checkpoints,
+                          write, log, now or datetime.now(timezone.utc), include, exclude)
     return done, failed
+
+
+# ---- Web Analytics (RUM), account scoped ----
+def _explicit_sites(options):
+    """[(zone or tag, site tag)] from rum_site_tags: "tag" or "zone=tag", comma separated."""
+    out = []
+    for part in (options.rum_site_tags or "").replace(" ", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        zone, _, tag = part.rpartition("=")
+        out.append((zone.lower() or tag, tag))
+    return out
+
+
+def discover_rum(client, sites, visible, options, log):
+    """(account, [(zone, site tag)], reason). reason is None on success, else why Web Analytics is unavailable."""
+    account = (options.rum_account_tag or "").strip()
+    explicit = _explicit_sites(options)
+    try:
+        if not account:
+            accounts = client.accounts()
+            if not accounts:
+                return None, [], ("the token cannot see any account; Web Analytics needs the permission "
+                                  "Account > Account Analytics > Read")
+            account = accounts[0]
+        if explicit:
+            return account, [(z, t) for z, t in explicit if z in sites or z == t], None
+        found = []
+        for a in ([account] if options.rum_account_tag else client.accounts()):
+            for zone, tag, _host in cd.map_rum_sites(client.rum_sites(a), {z: visible[z] for z in sites}):
+                found.append((zone, tag, a))
+        if found:
+            account = found[0][2]
+        return account, [(z, t) for z, t, a in found if a == account], None
+    except (CloudflareError, requests.RequestException) as exc:
+        return None, [], "Web Analytics discovery failed: %s" % str(exc)[:200]
+
+
+def run_rum(client, input_name, sites, visible, options, checkpoints, write, log, now, include, exclude):
+    """The Web Analytics sets. Never raises: a missing permission or a failing site is logged and counted."""
+    failed = 0
+    wanted = [(f, n) for f, n in (("include_rum_pageload", "rum_pageload"),
+                                  ("include_rum_performance", "rum_performance")) if getattr(options, f)]
+    account, rum_sites, reason = discover_rum(client, sites, visible, options, log)
+    if reason:
+        log.warning("input=%s Web Analytics unavailable: %s", input_name, reason)
+        if options.include_availability:
+            write([cd.availability_event(z, ds, n, False, reason, None, now, scope="account")
+                   for z in sites for f, n in wanted for ds in _rum_datasets(n)], cd.SOURCETYPES["availability"])
+        return 0
+    try:
+        acct = client.graphql(cd.Q_ACCOUNT_SETTINGS, {"a": account}, "accounts") or {}
+    except Exception as exc:
+        log.warning("input=%s Web Analytics settings could not be read: %s", input_name, str(exc)[:200])
+        return 1
+    with_site = {z for z, _ in rum_sites}
+    for z in sites:
+        if z not in with_site:
+            log.info("zone=%s Web Analytics skipped: no Web Analytics site for this zone", z)
+            if options.include_availability:
+                write([cd.availability_event(z, ds, n, False, "Web Analytics not enabled for this zone", None, now,
+                                             scope="account") for f, n in wanted for ds in _rum_datasets(n)],
+                      cd.SOURCETYPES["availability"])
+    for zone, tag in rum_sites:
+        for flag, name in wanted:
+            for ds in _rum_datasets(name):
+                ok, why = _usable(acct.get(ds))
+                if options.include_availability:
+                    write([cd.availability_event(zone, ds, name, ok, why, acct.get(ds), now, scope="account")],
+                          cd.SOURCETYPES["availability"])
+                if not ok:
+                    log.info("zone=%s dataset=%s skipped: %s", zone, ds, why)
+                    continue
+                try:
+                    failed += _rum_set(client, input_name, zone, tag, account, ds, acct[ds], options, checkpoints,
+                                       write, log, now, include, exclude)
+                except Exception as exc:
+                    failed += 1
+                    log.error("input=%s zone=%s dataset=%s failed: %s: %s", input_name, zone, ds,
+                              type(exc).__name__, str(exc)[:300])
+    return failed
+
+
+def _rum_datasets(name):
+    return [cd.RUM_PAGELOAD] if name == "rum_pageload" else [cd.RUM_PERFORMANCE, cd.RUM_VITALS]
+
+
+def _rum_set(client, input_name, zone, tag, account, ds, settings, options, checkpoints, write, log, now, include,
+             exclude):
+    key = "{}__rum__{}__{}".format(input_name.replace("://", "__"), tag, ds).replace("/", "_")
+    win = _set_window(checkpoints, key, now, options)
+    if not win:
+        return 0
+    start, end = win
+    g = options.granularity
+    events = []
+    for s, e in cd.slices(start, end, settings["maxDuration"], settings["notOlderThan"], now, g):
+        if ds == cd.RUM_PAGELOAD:
+            totals = client.rum(cd.rum_pageload_totals_query(g), account, tag, s, e)
+            for dim in cd.RUM_PAGELOAD_DIMENSIONS:
+                rows = client.rum(cd.rum_pageload_query(dim, g, options.include_rum_referer_path), account, tag, s, e)
+                events += cd.rum_pageload_events(zone, tag, g, dim, rows, totals, options.top_n_paths,
+                                                 options.include_rum_referer_path, include, exclude)
+        else:
+            dataset = "rum_performance" if ds == cd.RUM_PERFORMANCE else "rum_web_vitals"
+            q = cd.rum_performance_query if ds == cd.RUM_PERFORMANCE else cd.rum_vitals_query
+            events += cd.rum_timing_events(zone, tag, g, dataset, client.rum(q(g, False), account, tag, s, e),
+                                           options.top_n_paths, per_path=False)
+            events += cd.rum_timing_events(zone, tag, g, dataset, client.rum(q(g, True), account, tag, s, e),
+                                           options.top_n_paths, include, exclude, per_path=True)
+    write(events, cd.SOURCETYPES["rum_pageload" if ds == cd.RUM_PAGELOAD else "rum_performance"])
+    checkpoints.set(key, iso(end - timedelta(seconds=cd.period_seconds(g))))
+    log.info("input=%s zone=%s dataset=%s wrote %d events for %s to %s", input_name, zone, ds, len(events),
+             iso(start), iso(end))
+    return 0
+
+
+# ---- Save-time check (the input page's validator) ----
+def check_availability(client, zones_text, options, max_zones=50):
+    """Messages for each ticked 1.1.0 data set that NO chosen zone can provide; [] when all are fine.
+
+    Raises CloudflareError or requests exceptions when Cloudflare cannot be asked;
+    the caller then warns instead of refusing.
+    """
+    zone_sets = [f for f in ("include_request_details", "include_paths") if getattr(options, f)]
+    rum_sets = [f for f in ("include_rum_pageload", "include_rum_performance") if getattr(options, f)]
+    if not zone_sets and not rum_sets:
+        return []  # only 1.0.0 sets: nothing to ask Cloudflare
+    wanted = parse_zones(zones_text)
+    visible = client.zones()
+    sites = (sorted(visible) if wanted == ["*"] else wanted)[:max_zones]
+    reasons = {}  # set flag -> {zone: reason}
+    provided = {}  # set flag -> [zones]
+    # Only the 1.1.0 sets are checked: an input that 1.0.0 accepted must still save.
+    for site in sites if zone_sets else []:
+        if site not in visible:
+            for f in zone_sets:
+                reasons.setdefault(f, {})[site] = "zone not visible to the token"
+            continue
+        limits = zone_settings(client, visible[site])
+        a = limits.get("httpRequestsAdaptiveGroups")
+        for f in zone_sets:
+            ok, why = _usable(a)
+            if ok:
+                provided.setdefault(f, []).append(site)
+            else:
+                reasons.setdefault(f, {})[site] = why
+    if rum_sets:
+        seen = [s for s in sites if s in visible]
+        account, rum_sites, reason = discover_rum(client, seen, visible, options, None)
+        if reason:
+            for f in rum_sets:
+                reasons[f] = {s: reason for s in sites}
+        else:
+            acct = client.graphql(cd.Q_ACCOUNT_SETTINGS, {"a": account}, "accounts") or {}
+            with_site = {z for z, _ in rum_sites}
+            for f in rum_sets:
+                name = "rum_pageload" if f == "include_rum_pageload" else "rum_performance"
+                for site in sites:
+                    if site not in with_site:
+                        reasons.setdefault(f, {})[site] = "Web Analytics not enabled"
+                        continue
+                    bad = [why for ok, why in (_usable(acct.get(ds)) for ds in _rum_datasets(name)) if not ok]
+                    if bad:
+                        reasons.setdefault(f, {})[site] = bad[0]
+                    else:
+                        provided.setdefault(f, []).append(site)
+    out = []
+    for f in zone_sets + rum_sets:
+        if not provided.get(f):
+            detail = ", ".join("%s (%s)" % (z, r) for z, r in sorted(reasons.get(f, {}).items())) or "no zones"
+            out.append("%s: not available for %s" % (SET_LABELS[f], detail))
+    return out

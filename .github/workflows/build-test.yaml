@@ -263,7 +263,7 @@ jobs:
 
       - name: Install UCC framework + pytest
         if: steps.op.outputs.run == 'true'
-        run: pip install --upgrade splunk-add-on-ucc-framework pytest
+        run: pip install --upgrade splunk-add-on-ucc-framework pytest "requests>=2.32"
 
       - name: Build add-on into stage/ (no mock override, so the real API)
         if: steps.op.outputs.run == 'true'
@@ -272,6 +272,11 @@ jobs:
           ucc-gen build --source package --ta-version 0.1.0
           rm -r -f stage && mkdir -p stage
           cp -r output/TA-cloudflare-traffic-analytics stage/TA-cloudflare-traffic-analytics
+
+      - name: Free runner disk
+        # Without it Splunk refuses every search: "minimum free disk space (5000MB) reached" (main, run 50020838380).
+        if: steps.op.outputs.run == 'true'
+        uses: livehybrid/deploy-splunk-app-action/splunk-docker/free-disk@v1
 
       - name: Start Splunk (wait for health)
         if: steps.op.outputs.run == 'true'
@@ -285,7 +290,7 @@ jobs:
       - name: Run real-API canary
         if: steps.op.outputs.run == 'true'
         env:
-          REQUIRE_LIVE: "test_live_real"
+          REQUIRE_LIVE: "test_live_real,test_schema"
           CF_LIVE_CANARY: "1"
           SPLUNK_MGMT_URL: https://127.0.0.1:8089
           SPLUNK_USER: admin

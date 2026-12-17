@@ -94,6 +94,12 @@
     "markdown": "**Cloudflare traffic for each site, by hour.** Aggregate counts only: no paths, hosts, referrers, query strings or IP addresses are collected. Counts include bots and scanners; *page views* is the closest to people reading a site."
    }
   },
+  "v_links": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "**More:** [Traffic over time](cloudflare_traffic_over_time) | [Countries](cloudflare_countries) | [Status and errors](cloudflare_status_errors) | [Threats](cloudflare_threats) | [Browsers and devices](cloudflare_browsers_devices) | [Cache](cloudflare_cache) | [Availability](cloudflare_availability) | [Request details](cloudflare_request_details) | [Pages](cloudflare_pages) | [Web Analytics](cloudflare_web_analytics) | [Performance and Core Web Vitals](cloudflare_performance)"
+   }
+  },
   "kpi_req": {
    "type": "splunk.singlevalue",
    "dataSources": {
@@ -179,7 +185,7 @@
   "type": "absolute",
   "options": {
    "width": 1440,
-   "height": 470,
+   "height": 530,
    "display": "auto-scale"
   },
   "structure": [
@@ -194,11 +200,21 @@
     }
    },
    {
-    "item": "kpi_req",
+    "item": "v_links",
     "type": "block",
     "position": {
      "x": 0,
      "y": 90,
+     "w": 1440,
+     "h": 60
+    }
+   },
+   {
+    "item": "kpi_req",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 150,
      "w": 360,
      "h": 120
     }
@@ -208,7 +224,7 @@
     "type": "block",
     "position": {
      "x": 360,
-     "y": 90,
+     "y": 150,
      "w": 360,
      "h": 120
     }
@@ -218,7 +234,7 @@
     "type": "block",
     "position": {
      "x": 720,
-     "y": 90,
+     "y": 150,
      "w": 360,
      "h": 120
     }
@@ -228,7 +244,7 @@
     "type": "block",
     "position": {
      "x": 1080,
-     "y": 90,
+     "y": 150,
      "w": 360,
      "h": 120
     }
@@ -238,7 +254,7 @@
     "type": "block",
     "position": {
      "x": 0,
-     "y": 210,
+     "y": 270,
      "w": 480,
      "h": 260
     }
@@ -248,7 +264,7 @@
     "type": "block",
     "position": {
      "x": 480,
-     "y": 210,
+     "y": 270,
      "w": 480,
      "h": 260
     }
@@ -258,7 +274,7 @@
     "type": "block",
     "position": {
      "x": 960,
-     "y": 210,
+     "y": 270,
      "w": 480,
      "h": 260
     }

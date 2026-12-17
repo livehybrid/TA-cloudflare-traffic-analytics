@@ -1,0 +1,230 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: request details</label>
+<description>Content type, cache status, HTTP and TLS versions (sampled).</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: request details",
+ "description": "Content type, cache status, HTTP and TLS versions (sampled).",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_details` | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_ct": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_details` site=\"$site$\" dimension=content_type | stats sum(requests) as Requests by value | sort - Requests | head 15 | rename value as \"Content type\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_cache": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_details` site=\"$site$\" dimension=cache_status | stats sum(requests) as Requests by value | rename value as \"Cache status\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_http": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_details` site=\"$site$\" dimension=http_protocol | timechart sum(requests) by value",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_tls": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_details` site=\"$site$\" dimension=tls_protocol | timechart sum(requests) by value",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_status": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_details` site=\"$site$\" dimension=status_class | timechart sum(requests) by value",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "v_note": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "From the input's *Request details* tick-box. Cloudflare samples these counts. If this is empty, tick it on an input."
+   }
+  },
+  "ct": {
+   "type": "splunk.bar",
+   "dataSources": {
+    "primary": "ds_ct"
+   },
+   "title": "Requests by content type"
+  },
+  "cache": {
+   "type": "splunk.pie",
+   "dataSources": {
+    "primary": "ds_cache"
+   },
+   "title": "Requests by cache status"
+  },
+  "http": {
+   "type": "splunk.column",
+   "dataSources": {
+    "primary": "ds_http"
+   },
+   "title": "HTTP version over time",
+   "options": {
+    "stackMode": "stacked"
+   }
+  },
+  "tls": {
+   "type": "splunk.column",
+   "dataSources": {
+    "primary": "ds_tls"
+   },
+   "title": "TLS version over time",
+   "options": {
+    "stackMode": "stacked"
+   }
+  },
+  "status": {
+   "type": "splunk.column",
+   "dataSources": {
+    "primary": "ds_status"
+   },
+   "title": "Responses by status class",
+   "options": {
+    "stackMode": "stacked"
+   }
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 1020,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "v_note",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 60
+    }
+   },
+   {
+    "item": "ct",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 60,
+     "w": 720,
+     "h": 340
+    }
+   },
+   {
+    "item": "cache",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 60,
+     "w": 720,
+     "h": 340
+    }
+   },
+   {
+    "item": "http",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 400,
+     "w": 720,
+     "h": 320
+    }
+   },
+   {
+    "item": "tls",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 400,
+     "w": 720,
+     "h": 320
+    }
+   },
+   {
+    "item": "status",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 720,
+     "w": 1440,
+     "h": 300
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

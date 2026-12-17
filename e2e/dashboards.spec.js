@@ -22,8 +22,8 @@ test.beforeEach(async ({ page }) => {
     await ucc.login(page);
 });
 
-test('seven dashboards are shipped', () => {
-    expect(DASHBOARDS.length).toBe(7);
+test('twelve dashboards are shipped', () => {
+    expect(DASHBOARDS.length).toBe(12);
 });
 
 for (const name of DASHBOARDS) {

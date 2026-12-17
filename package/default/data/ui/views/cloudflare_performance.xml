@@ -1,0 +1,224 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: performance and Core Web Vitals</label>
+<description>Page load timings and Core Web Vitals from Cloudflare Web Analytics.</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: performance and Core Web Vitals",
+ "description": "Page load timings and Core Web Vitals from Cloudflare Web Analytics.",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_performance` | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_vitals_t": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_performance` site=\"$site$\" dataset=rum_web_vitals path=\"(all)\" | timechart avg(largestContentfulPaintP75) as LCP avg(interactionToNextPaintP75) as INP avg(firstInputDelayP75) as FID",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_cls_t": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_performance` site=\"$site$\" dataset=rum_web_vitals path=\"(all)\" | timechart avg(cumulativeLayoutShiftP75) as CLS",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_shares": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_performance` site=\"$site$\" dataset=rum_web_vitals path!=\"(all)\" | stats sum(lcpGood) as lg sum(lcpNeedsImprovement) as ln sum(lcpPoor) as lp sum(lcpTotal) as lt sum(inpGood) as ig sum(inpPoor) as ip sum(inpTotal) as it sum(clsGood) as cg sum(clsPoor) as cp sum(clsTotal) as ct avg(largestContentfulPaintP75) as \"LCP p75\" avg(interactionToNextPaintP75) as \"INP p75\" avg(cumulativeLayoutShiftP75) as \"CLS p75\" sum(samples) as Samples by path | eval \"LCP good %\"=round(100*lg/lt,1), \"LCP needs improvement %\"=round(100*ln/lt,1), \"LCP poor %\"=round(100*lp/lt,1), \"INP good %\"=round(100*ig/it,1), \"INP poor %\"=round(100*ip/it,1), \"CLS good %\"=round(100*cg/ct,1), \"CLS poor %\"=round(100*cp/ct,1) | sort - Samples | head 30 | fields path Samples \"LCP p75\" \"LCP good %\" \"LCP needs improvement %\" \"LCP poor %\" \"INP p75\" \"INP good %\" \"INP poor %\" \"CLS p75\" \"CLS good %\" \"CLS poor %\" | rename path as Page",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_breakdown": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_performance` site=\"$site$\" dataset=rum_performance path=\"(all)\" | timechart avg(dnsTimeP75) as DNS avg(connectionTimeP75) as Connect avg(requestTimeP75) as Request avg(responseTimeP75) as Response",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_load": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_performance` site=\"$site$\" dataset=rum_performance path=\"(all)\" | timechart avg(pageLoadTimeP75) as \"Page load\" avg(firstPaintP75) as \"First paint\" avg(firstContentfulPaintP75) as \"First contentful paint\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "v_note": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "From the input's *Web Analytics performance and Core Web Vitals* tick-box (off by default). Percentiles are Cloudflare's per period; where sanitising merged several paths into one, they are averaged by sample count (*merged*=true). Times are in milliseconds."
+   }
+  },
+  "vitals_t": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_vitals_t"
+   },
+   "title": "Core Web Vitals, 75th percentile (ms)"
+  },
+  "cls_t": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_cls_t"
+   },
+   "title": "Cumulative Layout Shift, 75th percentile"
+  },
+  "shares": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_shares"
+   },
+   "title": "Good, needs improvement and poor by page (%)"
+  },
+  "breakdown": {
+   "type": "splunk.column",
+   "dataSources": {
+    "primary": "ds_breakdown"
+   },
+   "title": "Page load breakdown, 75th percentile (ms)",
+   "options": {
+    "stackMode": "stacked"
+   }
+  },
+  "load": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_load"
+   },
+   "title": "Page load and first paint, 75th percentile (ms)"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 1130,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "v_note",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 70
+    }
+   },
+   {
+    "item": "vitals_t",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 70,
+     "w": 720,
+     "h": 300
+    }
+   },
+   {
+    "item": "cls_t",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 70,
+     "w": 720,
+     "h": 300
+    }
+   },
+   {
+    "item": "shares",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 370,
+     "w": 1440,
+     "h": 420
+    }
+   },
+   {
+    "item": "breakdown",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 790,
+     "w": 720,
+     "h": 340
+    }
+   },
+   {
+    "item": "load",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 790,
+     "w": 720,
+     "h": 340
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

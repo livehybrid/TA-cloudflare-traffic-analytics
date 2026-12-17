@@ -1,8 +1,56 @@
 # Cloudflare Traffic Analytics Add-on for Splunk
 
 `TA-cloudflare-traffic-analytics` brings Cloudflare's hourly traffic analytics for your zones into
-Splunk through the Cloudflare GraphQL Analytics API, with seven Dashboard Studio dashboards. It
+Splunk through the Cloudflare GraphQL Analytics API, with twelve Dashboard Studio dashboards. It
 works on the Free and Pro plans and needs one read-only API token.
+
+Each data set is a tick-box on the input. Out of the box an input collects what 1.0.0 did (zone
+totals, the exact dimensions and the sampled device breakdown); everything added in 1.1.0 is off
+until you tick it.
+
+## Data sets
+
+| Data set (tick-box) | Default | Plan and permission | Sourcetype | Fields stored | Privacy |
+|---|---|---|---|---|---|
+| Zone hourly totals | on | Free and up; Zone Analytics Read | `cloudflare:traffic:hourly` | requests, page views, unique visitors, bytes, cached requests and bytes, threats, encrypted requests | aggregate counts |
+| Exact dimensions | on | Free and up; Zone Analytics Read | `cloudflare:traffic:hourly` | country (ISO-2), status code, browser family | aggregate counts |
+| Sampled device breakdown | on | Free and up; Zone Analytics Read | `cloudflare:traffic:hourly` | device type: requests, visits, bytes | sampled; aggregate |
+| Request details | off | the adaptive dataset (Free and up); Zone Analytics Read | `cloudflare:traffic:dimensions` | content type, cache status, HTTP version, TLS version, status class: requests, visits, bytes | sampled; no paths or hosts |
+| Per-path requests | off | the adaptive dataset; Zone Analytics Read | `cloudflare:traffic:paths` | sanitised path (and `hostname` if ticked): requests, visits, bytes, 1xx to 5xx counts; top N per period plus `(other)` | **stores paths**, sanitised (below) |
+| Web Analytics page views | off | Web Analytics on the zone; **Account Analytics Read** | `cloudflare:rum:pageload` | page views and visits by sanitised path, referrer host (and sanitised referrer path if ticked), country, browser family, OS, device type | **stores paths and referrer hosts**, sanitised |
+| Web Analytics performance and Core Web Vitals | off | Web Analytics on the zone; **Account Analytics Read** | `cloudflare:rum:performance` | page load timings (DNS, connect, request, response, page load, first paint, first contentful paint), LCP, INP, FID and CLS percentiles with good, needs improvement and poor counts, overall and per sanitised path | **stores paths**, sanitised |
+| Availability events | off | any | `cloudflare:availability` | per zone, data set and run: available, reason, max_duration, not_older_than | none |
+
+The 1.0.0 sourcetype is unchanged. The new sourcetypes all carry `site`, `period_start`,
+`granularity`, `dataset`, `sampled` and `id`, and are timestamped with `period_start` (UTC).
+
+Other input options: **granularity** (hour, 15 minutes or day) for the request details, path and
+Web Analytics sets (totals and the device breakdown stay hourly); **first-run lookback** in days,
+limited by what each zone's plan keeps; **top paths per period** (default 100); **path include and
+exclude regexes**; and optionally the **Web Analytics account tag and site tags** (otherwise the
+add-on discovers them with `/accounts` and `/accounts/{id}/rum/site_info/list`).
+
+**Plan aware.** Each run reads every requested dataset's settings for the zone (and the account for
+Web Analytics) and skips what the plan does not provide, with one INFO line per zone and dataset.
+The input page refuses to save a 1.1.0 data set that no chosen zone can provide, for example
+"Web Analytics page views: not available for example.com (Web Analytics not enabled)". If
+Cloudflare cannot be reached at save time it lets the input save and logs a warning. If the token
+lacks Account Analytics Read, the Web Analytics sets say so in the log and in the availability
+events, and the zone sets carry on.
+
+### Path sanitising
+
+Every request path and referrer path is sanitised before it is stored:
+- the query string, fragment and `;parameters` are dropped, and repeated slashes are collapsed;
+- a segment becomes `:id` if it is a UUID, 8 or more hex characters, contains 6 or more digits in a
+  row, is an email address, mixes letters and digits over 8 or more characters (claim codes,
+  base64url and hex tokens), or is 20 or more characters of mixed case;
+- every segment after a segment named reset, invite, claim, token, verify, confirm, auth, magic,
+  unsubscribe, f or c becomes `:id`.
+
+This is strict on purpose: a slug such as `greenhouse-8x6` is masked too, because it cannot be
+told apart from a claim code. Your include and exclude regexes run on the sanitised path, so they
+can only narrow what is kept. Referrers keep the host as Cloudflare gives it.
 
 ## What it collects
 
@@ -30,15 +78,16 @@ Unique visitors are counted per hour by Cloudflare: do not add them up across ho
 
 ### What it deliberately does not collect
 
-**Aggregate counts only.** The add-on never asks Cloudflare for request paths, host names, query
-strings, referrers, IP addresses, user agents or ASNs, so none of them can reach Splunk (they can
-carry personal data, codes and tokens). A unit test checks every query for those fields. The API
-token is stored encrypted and is never written to a log.
+The add-on never asks Cloudflare for client IP addresses, raw user agent strings, ASNs, query
+strings, fragments or cookies, in any data set. With the default tick-boxes it stores aggregate
+counts only: no paths, host names or referrers. Unit tests check every query the add-on can send
+for those fields. The API token is stored encrypted and is never written to a log.
 
 ## Set-up
 
 1. **Create a Cloudflare API token** (My Profile > API Tokens > Create Token > Custom token) with
-   one permission, **Zone > Analytics > Read**, and under Zone Resources only the zones you want.
+   **Zone > Analytics > Read**, and under Zone Resources only the zones you want. For the Web
+   Analytics data sets add **Account > Account Analytics > Read** for the account.
 2. **Add the account:** in the add-on, Configuration > Account > Add. Give it a name and paste the
    token. The add-on checks the token with Cloudflare (`/user/tokens/verify`) before saving it.
 3. **Create an index** for the events, for example `cloudflare`.
@@ -69,14 +118,26 @@ Each has a site dropdown (All, or one zone) and a time picker.
 | Threats | Threats over time and by country |
 | Browsers and devices | Page views by browser, and requests by device type (sampled) |
 | Cache | Requests and bytes served from cache, over time and by site |
+| Availability | What each zone's plan provides, from the availability events |
+| Request details | Content type, cache status, HTTP and TLS versions, status class |
+| Pages | Top paths, path trends and status by path (empty until per-path requests is ticked) |
+| Web Analytics | Page views and visits, top pages, referrers, countries, browsers, OS and devices |
+| Performance and Core Web Vitals | LCP, INP and CLS percentiles and good, needs improvement and poor shares by page, plus the page load breakdown |
+
+Each data set also has its own macro over `cloudflare_traffic_index`: `cloudflare_traffic_events`,
+`cloudflare_traffic_details`, `cloudflare_traffic_paths`, `cloudflare_rum_pageload`,
+`cloudflare_rum_performance` and `cloudflare_availability`.
 
 The Countries and Threats maps use the lookup `cloudflare_country_iso2`, which maps Cloudflare's
 ISO 3166 alpha-2 codes to the names `geom geo_countries` uses.
 
 ## Volume
 
-About 60 to 170 events per zone per hour, depending on how many countries, status codes and
-browsers a zone sees: roughly 0.3 to 0.9 MB a day per zone.
+With the default data sets: about 60 to 170 events per zone per hour, depending on how many
+countries, status codes and browsers a zone sees, roughly 0.3 to 0.9 MB a day per zone. Request
+details add about 20 to 40 events per zone per period; per-path requests add up to the top N plus
+one per period (and per hostname if ticked); Web Analytics adds up to about 2N plus 30 per site per
+period. A 15-minute granularity multiplies the new sets by four.
 
 ## How it compares
 
@@ -89,7 +150,8 @@ browsers a zone sees: roughly 0.3 to 0.9 MB a day per zone.
 ## Development
 
 - `package/`, `globalConfig.json`: the UCC add-on. Build with `ucc-gen build --source package`.
-- `package/bin/cloudflare_collector.py`: the queries and collection logic (no Splunk imports).
+- `package/bin/cloudflare_collector.py`: the 1.0.0 queries, the input options and the run (no Splunk imports);
+  `cloudflare_datasets.py`: the 1.1.0 data sets; `cloudflare_sanitise.py`: path sanitising and top N.
 - `tools/gen_dashboards.py`: writes the dashboards in `package/default/data/ui/views/`.
 - `tests/unit/`: pytest, no Splunk, against the mock in `docker/mock/` run in-process.
 - `tests/`: integration tests on a real Splunk in Docker (`docker/`), against the mock Cloudflare;

@@ -1,0 +1,329 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: Web Analytics</label>
+<description>Page views and visits from Cloudflare Web Analytics (real browsers).</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: Web Analytics",
+ "description": "Page views and visits from Cloudflare Web Analytics (real browsers).",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_kpi_pv": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=device | stats sum(page_views) as \"Page views\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_kpi_visits": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=device | stats sum(visits) as Visits",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_pv_t": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=device | timechart sum(page_views) by site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_pages": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=path | stats sum(page_views) as \"Page views\" sum(visits) as Visits by value | sort - \"Page views\" | head 25 | rename value as Page",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_refs": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=referer | stats sum(page_views) as \"Page views\" by value | sort - \"Page views\" | head 25 | rename value as Referrer",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_countries": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=country | stats sum(page_views) as \"Page views\" by value | sort - \"Page views\" | head 15 | rename value as Country",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_browsers": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=browser | stats sum(page_views) as \"Page views\" by value",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_os": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=os | stats sum(page_views) as \"Page views\" by value",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_devices": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_rum_pageload` site=\"$site$\" dimension=device | stats sum(page_views) as \"Page views\" by value",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "v_note": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "From the input's *Web Analytics page views* tick-box, which is **off by default** and needs Web Analytics on the zone and the token permission Account Analytics Read. Paths are sanitised; referrers are host names unless the input also keeps referrer paths."
+   }
+  },
+  "kpi_pv": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_pv"
+   },
+   "title": "Page views"
+  },
+  "kpi_visits": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_visits"
+   },
+   "title": "Visits"
+  },
+  "pv_t": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_pv_t"
+   },
+   "title": "Page views over time"
+  },
+  "pages": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_pages"
+   },
+   "title": "Top pages"
+  },
+  "refs": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_refs"
+   },
+   "title": "Top referrers"
+  },
+  "countries": {
+   "type": "splunk.bar",
+   "dataSources": {
+    "primary": "ds_countries"
+   },
+   "title": "Countries"
+  },
+  "browsers": {
+   "type": "splunk.pie",
+   "dataSources": {
+    "primary": "ds_browsers"
+   },
+   "title": "Browsers"
+  },
+  "os": {
+   "type": "splunk.pie",
+   "dataSources": {
+    "primary": "ds_os"
+   },
+   "title": "Operating systems"
+  },
+  "devices": {
+   "type": "splunk.pie",
+   "dataSources": {
+    "primary": "ds_devices"
+   },
+   "title": "Devices"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 1230,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "v_note",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 70
+    }
+   },
+   {
+    "item": "kpi_pv",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 70,
+     "w": 720,
+     "h": 120
+    }
+   },
+   {
+    "item": "kpi_visits",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 70,
+     "w": 720,
+     "h": 120
+    }
+   },
+   {
+    "item": "pv_t",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 190,
+     "w": 1440,
+     "h": 300
+    }
+   },
+   {
+    "item": "pages",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 490,
+     "w": 720,
+     "h": 400
+    }
+   },
+   {
+    "item": "refs",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 490,
+     "w": 720,
+     "h": 400
+    }
+   },
+   {
+    "item": "countries",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 890,
+     "w": 360,
+     "h": 340
+    }
+   },
+   {
+    "item": "browsers",
+    "type": "block",
+    "position": {
+     "x": 360,
+     "y": 890,
+     "w": 360,
+     "h": 340
+    }
+   },
+   {
+    "item": "os",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 890,
+     "w": 360,
+     "h": 340
+    }
+   },
+   {
+    "item": "devices",
+    "type": "block",
+    "position": {
+     "x": 1080,
+     "y": 890,
+     "w": 360,
+     "h": 340
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

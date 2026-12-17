@@ -116,6 +116,104 @@
                         "field": "zones"
                     },
                     {
+                        "label": "Zone hourly totals",
+                        "field": "include_totals",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Exact dimensions",
+                        "field": "include_exact_dimensions",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Request details",
+                        "field": "include_request_details",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Per-path requests",
+                        "field": "include_paths",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Include hostname with paths",
+                        "field": "include_path_host",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Web Analytics page views",
+                        "field": "include_rum_pageload",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Include referrer path",
+                        "field": "include_rum_referer_path",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Performance and Web Vitals",
+                        "field": "include_rum_performance",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Availability events",
+                        "field": "include_availability",
+                        "mapping": {
+                            "1": "Yes",
+                            "0": "No",
+                            "true": "Yes",
+                            "false": "No"
+                        }
+                    },
+                    {
+                        "label": "Granularity",
+                        "field": "granularity"
+                    },
+                    {
+                        "label": "Top paths per period",
+                        "field": "top_n_paths"
+                    },
+                    {
                         "label": "Device types (sampled)",
                         "field": "include_device",
                         "mapping": {
@@ -202,10 +300,188 @@
                         },
                         {
                             "type": "checkbox",
-                            "label": "Device types (sampled)",
-                            "field": "include_device",
-                            "help": "Also collect requests by device type. Cloudflare gives these as a sampled estimate.",
+                            "label": "Zone hourly totals",
+                            "field": "include_totals",
+                            "help": "Requests, page views, unique visitors, bytes, cache and threats an hour (exact; on in 1.0.0).",
                             "defaultValue": 1
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Exact dimensions",
+                            "field": "include_exact_dimensions",
+                            "help": "Countries, status codes and browsers an hour (exact; on in 1.0.0).",
+                            "defaultValue": 1
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Sampled device breakdown",
+                            "field": "include_device",
+                            "help": "Requests by device type, from Cloudflare's sampled data (on in 1.0.0).",
+                            "defaultValue": 1
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Request details",
+                            "field": "include_request_details",
+                            "help": "Content type, cache status, HTTP version, TLS version and status class (sampled). No paths or hosts. Off by default."
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Per-path requests",
+                            "field": "include_paths",
+                            "help": "Stores each request PATH (with query strings, fragments, IDs and tokens removed) with requests, visits, bytes and status counts, for the top paths. Off by default."
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Include hostname with paths",
+                            "field": "include_path_host",
+                            "help": "With per-path requests, also stores the hostname of each path."
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Web Analytics page views",
+                            "field": "include_rum_pageload",
+                            "help": "Needs Web Analytics on the zone and the token permission Account Analytics Read. Stores page views and visits by sanitised PATH, referrer HOST, country, browser, OS and device type. Off by default."
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Include referrer path",
+                            "field": "include_rum_referer_path",
+                            "help": "With Web Analytics page views, also stores the sanitised path of each referrer (never its query string)."
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Performance and Web Vitals",
+                            "field": "include_rum_performance",
+                            "help": "Page load timings and LCP, INP, FID and CLS percentiles with good, needs improvement and poor counts, per sanitised PATH. Needs Web Analytics. Off by default."
+                        },
+                        {
+                            "type": "checkbox",
+                            "label": "Availability events",
+                            "field": "include_availability",
+                            "help": "Writes one event per zone, data set and run saying whether the zone's plan provides it. Off by default."
+                        },
+                        {
+                            "type": "singleSelect",
+                            "label": "Granularity",
+                            "field": "granularity",
+                            "help": "Period of the request details, path and Web Analytics sets. Totals stay hourly.",
+                            "defaultValue": "hour",
+                            "options": {
+                                "disableSearch": true,
+                                "autoCompleteFields": [
+                                    {
+                                        "value": "hour",
+                                        "label": "Hour"
+                                    },
+                                    {
+                                        "value": "15m",
+                                        "label": "15 minutes"
+                                    },
+                                    {
+                                        "value": "day",
+                                        "label": "Day"
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "type": "text",
+                            "label": "First-run lookback (days)",
+                            "field": "lookback_days",
+                            "defaultValue": "7",
+                            "help": "How far back the first run reaches, limited by what each zone's plan keeps.",
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "pattern": "^\\d+$",
+                                    "errorMsg": "Lookback must be a whole number of days."
+                                },
+                                {
+                                    "type": "number",
+                                    "range": [
+                                        1,
+                                        90
+                                    ],
+                                    "errorMsg": "Lookback must be between 1 and 90 days."
+                                }
+                            ]
+                        },
+                        {
+                            "type": "text",
+                            "label": "Top paths per period",
+                            "field": "top_n_paths",
+                            "defaultValue": "100",
+                            "help": "Paths kept per period; the rest are summed as (other).",
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "pattern": "^\\d+$",
+                                    "errorMsg": "Top paths must be a whole number."
+                                },
+                                {
+                                    "type": "number",
+                                    "range": [
+                                        1,
+                                        1000
+                                    ],
+                                    "errorMsg": "Top paths must be between 1 and 1000."
+                                }
+                            ]
+                        },
+                        {
+                            "type": "text",
+                            "label": "Path include regex",
+                            "field": "path_include_regex",
+                            "help": "Keep only sanitised paths that match. It can only narrow what is kept: masked parts are already :id.",
+                            "validators": [
+                                {
+                                    "type": "string",
+                                    "minLength": 0,
+                                    "maxLength": 500,
+                                    "errorMsg": "At most 500 characters."
+                                }
+                            ]
+                        },
+                        {
+                            "type": "text",
+                            "label": "Path exclude regex",
+                            "field": "path_exclude_regex",
+                            "help": "Sanitised paths that match are counted in (other).",
+                            "validators": [
+                                {
+                                    "type": "string",
+                                    "minLength": 0,
+                                    "maxLength": 500,
+                                    "errorMsg": "At most 500 characters."
+                                }
+                            ]
+                        },
+                        {
+                            "type": "text",
+                            "label": "Web Analytics account tag",
+                            "field": "rum_account_tag",
+                            "help": "Optional. Leave empty to discover the account the token can see.",
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "pattern": "^[0-9a-fA-F]{0,64}$",
+                                    "errorMsg": "An account tag is hexadecimal."
+                                }
+                            ]
+                        },
+                        {
+                            "type": "text",
+                            "label": "Web Analytics site tags",
+                            "field": "rum_site_tags",
+                            "help": "Optional. Comma separated site tags, or zone=tag pairs. Leave empty to discover the sites.",
+                            "validators": [
+                                {
+                                    "type": "regex",
+                                    "pattern": "^[A-Za-z0-9.=,\\s-]{0,2000}$",
+                                    "errorMsg": "Site tags, or zone=tag pairs, separated by commas."
+                                }
+                            ]
                         },
                         {
                             "type": "text",
@@ -250,7 +526,9 @@
                                 }
                             ]
                         }
-                    ]
+                    ],
+                    "restHandlerModule": "cloudflare_input_handler",
+                    "restHandlerClass": "CloudflareInputHandler"
                 }
             ]
         }
@@ -258,7 +536,7 @@
     "meta": {
         "name": "TA-cloudflare-traffic-analytics",
         "restRoot": "ta_cloudflare_traffic_analytics",
-        "version": "0.1.0",
+        "version": "1.1.0",
         "displayName": "Cloudflare Traffic Analytics Add-on for Splunk",
         "schemaVersion": "0.0.10",
         "supportedPythonVersion": [
