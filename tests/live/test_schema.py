@@ -28,7 +28,9 @@ API = "https://api.cloudflare.com/client/v4"
 pytestmark = pytest.mark.skipif(os.environ.get("CF_LIVE_CANARY") != "1" or not TOKEN,
                                 reason="CF_LIVE_CANARY!=1 or no CF_API_TOKEN: live schema check skipped")
 VALIDATION = re.compile(r"cannot query field|unknown argument|unknown field|is not defined|unknown type|"
-                        r"has no field|does not exist on type|expected type", re.I)
+                        r"has no field|does not exist on type|expected type|"
+                        # Cloudflare's per-dataset field limit: missed by 1.1.1's canary, refused on .222.
+                        r"number of fields|can't be more than", re.I)
 
 
 def call(path, body=None):
