@@ -28,8 +28,8 @@ ADDON_LOG = "source=*ta_cloudflare_traffic_analytics_cloudflare_traffic.log*"
 
 
 @pytest.fixture(scope="module")
-def landed(traffic):
-    got, served = traffic.wait_landed()
+def landed(traffic, waited):
+    got, served = waited
     if not all(served[z] for z in GOOD_ZONES) or any(got.get(z) != served[z] for z in GOOD_ZONES):
         pytest.fail("events never matched what the mock served.\n"
                     + "\n".join(f"  {z}: served {len(served.get(z) or [])} hours, landed {len(got.get(z) or [])}"

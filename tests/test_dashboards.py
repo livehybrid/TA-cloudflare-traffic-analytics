@@ -29,8 +29,7 @@ def test_dashboards_are_installed(splunk):
 
 
 @pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.stem)
-def test_dashboard_searches_run_cleanly(splunk, traffic, path):
-    traffic.wait_landed(min_runs=1)
+def test_dashboard_searches_run_cleanly(splunk, waited, path):
     d = _definition(path)
     assert {"input_site", "input_tr"} <= set(d["inputs"]), "every dashboard has a site dropdown and a time picker"
     with_rows = 0

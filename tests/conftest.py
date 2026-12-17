@@ -251,3 +251,9 @@ def traffic(splunk):
     t.setup()
     yield t
     t.teardown()
+
+
+@pytest.fixture(scope="session")
+def waited(traffic):
+    """Wait once per session for the events to land; tests make their own assertions."""
+    return traffic.wait_landed()
