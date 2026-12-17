@@ -93,14 +93,14 @@ Q_RUM_PERFORMANCE = """query($a:String!,$t:String!,$s:Time!,$e:Time!){viewer{acc
               responseTimeP75 firstPaintP75 firstContentfulPaintP75}
     dimensions{%(period)s%(path)s}
   }}}}"""
-VITALS = ("largestContentfulPaint", "interactionToNextPaint", "firstInputDelay", "cumulativeLayoutShift")
+# First Input Delay is not asked for: Google retired it for INP (March 2024), and with it the query passes
+# Cloudflare's 30-field limit per dataset (32 fields with FID was refused on .222 in 1.1.1).
+VITALS = ("largestContentfulPaint", "interactionToNextPaint", "cumulativeLayoutShift")
 Q_RUM_VITALS = """query($a:String!,$t:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){
   rumWebVitalsEventsAdaptiveGroups(limit:5000, orderBy:[count_DESC], filter:{siteTag:$t, datetime_geq:$s, datetime_lt:$e}){
-    count sum{visits lcpGood lcpNeedsImprovement lcpPoor lcpTotal inpGood inpNeedsImprovement inpPoor inpTotal
-              fidGood fidNeedsImprovement fidPoor fidTotal clsGood clsNeedsImprovement clsPoor clsTotal}
+    count sum{visits lcpGood lcpNeedsImprovement lcpPoor lcpTotal inpGood inpNeedsImprovement inpPoor inpTotal clsGood clsNeedsImprovement clsPoor clsTotal}
     quantiles{largestContentfulPaintP50 largestContentfulPaintP75 largestContentfulPaintP90
               interactionToNextPaintP50 interactionToNextPaintP75 interactionToNextPaintP90
-              firstInputDelayP50 firstInputDelayP75 firstInputDelayP90
               cumulativeLayoutShiftP50 cumulativeLayoutShiftP75 cumulativeLayoutShiftP90}
     dimensions{%(period)s%(path)s}
   }}}}"""

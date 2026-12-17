@@ -19,7 +19,7 @@
   "ds_vitals_t": {
    "type": "ds.search",
    "options": {
-    "query": "`cloudflare_rum_performance` site=\"$site$\" dataset=rum_web_vitals path=\"(all)\" | timechart avg(largestContentfulPaintP75) as LCP avg(interactionToNextPaintP75) as INP avg(firstInputDelayP75) as FID",
+    "query": "`cloudflare_rum_performance` site=\"$site$\" dataset=rum_web_vitals path=\"(all)\" | timechart avg(largestContentfulPaintP75) as LCP avg(interactionToNextPaintP75) as INP",
     "queryParameters": {
      "earliest": "$tr.earliest$",
      "latest": "$tr.latest$"
