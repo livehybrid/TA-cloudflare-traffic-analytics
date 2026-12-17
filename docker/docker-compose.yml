@@ -1,0 +1,41 @@
+services:
+  splunk:
+    image: splunk/splunk:${SPLUNK_IMAGE_TAG:-10.6}
+    container_name: ta_cloudflare_splunk
+    hostname: splunk
+    environment:
+      SPLUNK_START_ARGS: --accept-license
+      SPLUNK_GENERAL_TERMS: --accept-sgt-current-at-splunk-com
+      SPLUNK_PASSWORD: ${SPLUNK_PASSWORD:-Changeme1!}
+      SPLUNK_HEC_TOKEN: ""
+    ports:
+      # Fixed ports so the suite can hit https://127.0.0.1:8089 directly.
+      - "8000:8000"
+      - "8089:8089"
+    volumes:
+      # The built add-on from ../stage (a throwaway test copy with widened
+      # permissions, never the packaged artefact).
+      - ../stage/TA-cloudflare-traffic-analytics:/opt/splunk/etc/apps/TA-cloudflare-traffic-analytics
+    depends_on:
+      mock:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsk", "https://localhost:8089/services/server/info", "-u", "admin:${SPLUNK_PASSWORD:-Changeme1!}"]
+      interval: 10s
+      timeout: 5s
+      retries: 40
+      start_period: 30s
+
+  mock:
+    # Deterministic stand-in for the Cloudflare API (docker/mock): no real zones
+    # or traffic. The add-on reaches it through the local/cloudflare_api_base
+    # file the CI build writes into stage/ (splunkd does not pass environment
+    # variables to modular inputs). It honours zoneTag, the datetime filters
+    # and each zone's query limits, pages /zones two at a time, and has one
+    # zone (broken.example) whose hourly query always errors.
+    build: ./mock
+    container_name: ta_cloudflare_mock
+    hostname: mock
+    ports:
+      # Published so the suite can read /_mock/served and /_mock/requests.
+      - "8080:8080"

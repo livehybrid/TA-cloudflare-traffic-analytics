@@ -7,16 +7,15 @@ queries, so a new query cannot escape the check by not being listed.
 """
 import ast
 import re
+from pathlib import Path
 
 import pytest
-
-from conftest import BIN
 
 import cloudflare_collector as cc
 
 FORBIDDEN = ("path", "host", "querystring", "requestquery", "referer", "referrer", "clientip", "ipclass",
              "useragent", "uastring", "asn")
-SOURCE = (BIN / "cloudflare_collector.py").read_text()
+SOURCE = (Path(__file__).resolve().parents[2] / "package" / "bin" / "cloudflare_collector.py").read_text()
 
 
 def _queries():

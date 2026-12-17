@@ -1,0 +1,169 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: threats</label>
+<description>Requests Cloudflare classed as threats, over time and by country.</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: threats",
+ "description": "Requests Cloudflare classed as threats, over time and by country.",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` dimension=total | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_thr": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | timechart span=1h sum(threats) by site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_map": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=country threats>0 | stats sum(threats) as threats by value | lookup cloudflare_country_iso2 code AS value OUTPUT country | eval country=coalesce(country, value) | stats sum(threats) as threats by country | geom geo_countries featureIdField=country",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_top": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=country threats>0 | stats sum(threats) as threats by value | lookup cloudflare_country_iso2 code AS value OUTPUT country | eval country=coalesce(country, value) | stats sum(threats) as Threats by country | sort - Threats | head 25 | rename country as Country",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "thr": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_thr"
+   },
+   "title": "Threats an hour"
+  },
+  "map": {
+   "type": "splunk.map",
+   "dataSources": {
+    "primary": "ds_map"
+   },
+   "title": "Threats by country",
+   "options": {
+    "center": [
+     20,
+     0
+    ],
+    "zoom": 1,
+    "layers": [
+     {
+      "type": "choropleth",
+      "source": "geo://default/world",
+      "areaIds": "> primary | seriesByName('country')",
+      "areaValues": "> primary | seriesByName('threats')",
+      "choroplethOpacity": 0.7,
+      "choroplethEmptyAreaColor": "#E1E6EB",
+      "tooltipHeaderField": "> primary | seriesByName('country')"
+     }
+    ]
+   }
+  },
+  "top": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_top"
+   },
+   "title": "Top countries by threats"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 800,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "thr",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 320
+    }
+   },
+   {
+    "item": "map",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 320,
+     "w": 720,
+     "h": 480
+    }
+   },
+   {
+    "item": "top",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 320,
+     "w": 720,
+     "h": 480
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

@@ -1,0 +1,275 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: overview</label>
+<description>Hourly aggregate Cloudflare traffic for each site.</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: overview",
+ "description": "Hourly aggregate Cloudflare traffic for each site.",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` dimension=total | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_kpi_req": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | stats sum(requests) as Requests",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_kpi_pv": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | stats sum(page_views) as \"Page views\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_kpi_thr": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | stats sum(threats) as Threats",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_kpi_cache": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | stats sum(cached_requests) as c sum(requests) as r | eval \"Cached %\"=round(100*c/r,1) | fields \"Cached %\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_t_req": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | timechart span=1d sum(requests) by site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_t_pv": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | timechart span=1d sum(page_views) by site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_t_thr": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=total | timechart span=1d sum(threats) by site",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "v_note": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "**Cloudflare traffic for each site, by hour.** Aggregate counts only: no paths, hosts, referrers, query strings or IP addresses are collected. Counts include bots and scanners; *page views* is the closest to people reading a site."
+   }
+  },
+  "kpi_req": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_req"
+   },
+   "title": "Requests"
+  },
+  "kpi_pv": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_pv"
+   },
+   "title": "Page views"
+  },
+  "kpi_thr": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_thr"
+   },
+   "title": "Threats"
+  },
+  "kpi_cache": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_cache"
+   },
+   "title": "Requests served from cache (%)"
+  },
+  "t_req": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_t_req"
+   },
+   "title": "Requests a day"
+  },
+  "t_pv": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_t_pv"
+   },
+   "title": "Page views a day"
+  },
+  "t_thr": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_t_thr"
+   },
+   "title": "Threats a day"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 470,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "v_note",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 90
+    }
+   },
+   {
+    "item": "kpi_req",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 90,
+     "w": 360,
+     "h": 120
+    }
+   },
+   {
+    "item": "kpi_pv",
+    "type": "block",
+    "position": {
+     "x": 360,
+     "y": 90,
+     "w": 360,
+     "h": 120
+    }
+   },
+   {
+    "item": "kpi_thr",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 90,
+     "w": 360,
+     "h": 120
+    }
+   },
+   {
+    "item": "kpi_cache",
+    "type": "block",
+    "position": {
+     "x": 1080,
+     "y": 90,
+     "w": 360,
+     "h": 120
+    }
+   },
+   {
+    "item": "t_req",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 210,
+     "w": 480,
+     "h": 260
+    }
+   },
+   {
+    "item": "t_pv",
+    "type": "block",
+    "position": {
+     "x": 480,
+     "y": 210,
+     "w": 480,
+     "h": 260
+    }
+   },
+   {
+    "item": "t_thr",
+    "type": "block",
+    "position": {
+     "x": 960,
+     "y": 210,
+     "w": 480,
+     "h": 260
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

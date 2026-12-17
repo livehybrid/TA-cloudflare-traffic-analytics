@@ -1,0 +1,208 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: status and errors</label>
+<description>Responses by HTTP status class, and the error rate.</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: status and errors",
+ "description": "Responses by HTTP status class, and the error rate.",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` dimension=total | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_kpi_4xx": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=status | eval e=if(like(value,\"4%\"),requests,0) | stats sum(e) as e sum(requests) as r | eval \"4xx %\"=round(100*e/r,2) | fields \"4xx %\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_kpi_5xx": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=status | eval e=if(like(value,\"5%\"),requests,0) | stats sum(e) as e sum(requests) as r | eval \"5xx %\"=round(100*e/r,2) | fields \"5xx %\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_classes": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=status | eval class=substr(value,1,1).\"xx\" | timechart span=1h sum(requests) by class",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_rate": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=status | eval e4=if(like(value,\"4%\"),requests,0), e5=if(like(value,\"5%\"),requests,0) | timechart span=1h sum(e4) as e4 sum(e5) as e5 sum(requests) as total | eval \"4xx %\"=round(100*e4/total,2), \"5xx %\"=round(100*e5/total,2) | fields _time \"4xx %\" \"5xx %\"",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_codes": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_events` site=\"$site$\" dimension=status | stats sum(requests) as Requests by value | sort - Requests | rename value as Status",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "kpi_4xx": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_4xx"
+   },
+   "title": "4xx rate (%)"
+  },
+  "kpi_5xx": {
+   "type": "splunk.singlevalue",
+   "dataSources": {
+    "primary": "ds_kpi_5xx"
+   },
+   "title": "5xx rate (%)"
+  },
+  "classes": {
+   "type": "splunk.column",
+   "dataSources": {
+    "primary": "ds_classes"
+   },
+   "title": "Responses an hour by status class",
+   "options": {
+    "stackMode": "stacked"
+   }
+  },
+  "rate": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_rate"
+   },
+   "title": "Error rate an hour (%)"
+  },
+  "codes": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_codes"
+   },
+   "title": "Status codes"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 780,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "kpi_4xx",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 720,
+     "h": 120
+    }
+   },
+   {
+    "item": "kpi_5xx",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 0,
+     "w": 720,
+     "h": 120
+    }
+   },
+   {
+    "item": "classes",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 120,
+     "w": 1440,
+     "h": 340
+    }
+   },
+   {
+    "item": "rate",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 460,
+     "w": 720,
+     "h": 320
+    }
+   },
+   {
+    "item": "codes",
+    "type": "block",
+    "position": {
+     "x": 720,
+     "y": 460,
+     "w": 720,
+     "h": 320
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>
