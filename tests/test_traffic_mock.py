@@ -166,11 +166,11 @@ def test_checkpoints_have_no_slash_and_match_the_last_hour_served(splunk, traffi
 
 # ---- The token ----
 def test_token_never_reaches_any_index(splunk, traffic, landed):
-    # Positive controls: the add-on sent the token, and the broken zone's error
-    # (which echoes the Authorization header) reached the add-on log, redacted.
+    # Positive controls: the add-on sent the token, and the broken zone's error,
+    # which echoes the Authorization header back, reached the add-on log.
     assert all(r["auth_ok"] for r in mock_get("/_mock/requests") if r["path"] != VERIFY)
-    assert splunk.search(f"search index=_internal {ADDON_LOG} redacted {BROKEN_ZONE}", earliest="-1h", count=1), \
-        "the echoed error never reached the log:\n" + traffic.addon_log()
-    hits = splunk.search(f"search (index=_internal OR index=cloudflare OR index=main) {traffic.token} | head 5 | table index source",
-                         earliest="0", count=5)
+    assert splunk.search(f'search index=_internal {ADDON_LOG} {BROKEN_ZONE} "authorised by"', earliest="-1h",
+                         count=1), "the echoed error never reached the log:\n" + traffic.addon_log()
+    hits = splunk.search(f"search (index=_internal OR index=cloudflare OR index=main) {traffic.token} "
+                         "| head 5 | table index source", earliest="0", count=5)
     assert not hits, f"the API token is in Splunk: {hits}"
