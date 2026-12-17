@@ -40,21 +40,72 @@ DAY = 86400
 TOKENS = set(t for t in os.environ.get("MOCK_TOKENS", "").split(",") if t)
 PAGE_CAP = int(os.environ.get("MOCK_ZONES_PAGE_CAP", "2"))
 
-FREE = {"httpRequests1hGroups": {"maxDuration": 3 * DAY, "notOlderThan": 3 * DAY + 3600},
-        "httpRequestsAdaptiveGroups": {"maxDuration": DAY, "notOlderThan": DAY + 3600}}
-PRO = {"httpRequests1hGroups": {"maxDuration": 3 * DAY, "notOlderThan": 7 * DAY + 3600},
-       "httpRequestsAdaptiveGroups": {"maxDuration": DAY, "notOlderThan": 3 * DAY}}
+FREE = {"httpRequests1hGroups": {"enabled": True, "maxDuration": 3 * DAY, "notOlderThan": 3 * DAY + 3600},
+        "httpRequestsAdaptiveGroups": {"enabled": True, "maxDuration": DAY, "notOlderThan": DAY + 3600}}
+PRO = {"httpRequests1hGroups": {"enabled": True, "maxDuration": 3 * DAY, "notOlderThan": 7 * DAY + 3600},
+       "httpRequestsAdaptiveGroups": {"enabled": True, "maxDuration": DAY, "notOlderThan": 3 * DAY}}
 # A narrow maxDuration (6 hours), so collecting needs many slices.
-NARROW = {"httpRequests1hGroups": {"maxDuration": 6 * 3600, "notOlderThan": 2 * DAY},
-          "httpRequestsAdaptiveGroups": {"maxDuration": 6 * 3600, "notOlderThan": DAY}}
+NARROW = {"httpRequests1hGroups": {"enabled": True, "maxDuration": 6 * 3600, "notOlderThan": 2 * DAY},
+          "httpRequestsAdaptiveGroups": {"enabled": True, "maxDuration": 6 * 3600, "notOlderThan": DAY}}
+NO_ADAPTIVE = {"httpRequests1hGroups": dict(FREE["httpRequests1hGroups"]),
+               "httpRequestsAdaptiveGroups": {"enabled": False, "maxDuration": 0, "notOlderThan": 0}}
 ZONES = [  # name, tag, limits
     ("alpha.example", "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", FREE),
     ("bravo.example", "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", PRO),
     ("broken.example", "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5", FREE),
     ("charlie.example", "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", NARROW),
     ("delta.example", "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", FREE),
+    # A plan without the adaptive dataset: device, request details and paths are not available.
+    ("echo.example", "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6", NO_ADAPTIVE),
 ]
 BROKEN = "broken.example"
+
+# Paths with the shapes seen in real data on 16 Dec 2026: none of the planted
+# secrets may reach Splunk (tests search the index for them).
+PLANTED_RESET = "Qm9vbGVhbi1zZWNyZXQtdG9rZW4tZm9yLXRlc3Rp_x9"  # 43-character base64url
+PLANTED = {
+    "claim": "4edgcmxy9m",
+    "reset": PLANTED_RESET,
+    "query": "token=abc123planted",
+    "uuid": "3f2b8c9e-1d4a-4b6f-9e2a-7c5d1e0f8a9b",
+    "email": "planted.person@example.com",
+}
+PATHS = ["/", "/sky/whats-flying-over-my-house", "/blog/2026/12/winter-sowing", "/shop/cart",
+         "/claim/" + PLANTED["claim"], "/reset/" + PLANTED["reset"], "/x?" + PLANTED["query"],
+         "/orders/" + PLANTED["uuid"] + "/receipt", "/u/" + PLANTED["email"], "/invite/AbCdEfGh#frag"]
+VOCAB = {
+    "edgeResponseContentTypeName": ["html", "js", "css", "png", "json"],
+    "cacheStatus": ["hit", "miss", "dynamic", "expired"],
+    "clientRequestHTTPProtocol": ["HTTP/1.1", "HTTP/2", "HTTP/3"],
+    "clientSSLProtocol": ["TLSv1.2", "TLSv1.3", "none"],
+    "edgeResponseStatus": [200, 301, 404, 500],
+    "clientRequestPath": PATHS,
+    "requestPath": PATHS,
+    "refererHost": ["", "www.google.com", "news.example.org"],
+    "refererPath": ["/search", "/reset/" + PLANTED["reset"], "/claim/" + PLANTED["claim"]],
+    "countryName": ["GB", "US", "DE"],
+    "userAgentBrowser": ["Chrome", "Safari", "Firefox"],
+    "userAgentOS": ["Windows", "iOS", "Android"],
+    "deviceType": ["desktop", "mobile"],
+    "clientDeviceType": ["desktop", "mobile", "tablet"],
+}
+
+# Web Analytics: one account; sites for alpha (by zone tag) and bravo (by host only),
+# and one for a zone the token cannot see. Tokens starting "cftoknoacct" see no account.
+ACCOUNT = "acc0acc0acc0acc0acc0acc0acc0acc0"
+RUM_SETTINGS = {
+    "rumPageloadEventsAdaptiveGroups": {"enabled": True, "maxDuration": DAY, "notOlderThan": 7 * DAY},
+    "rumPerformanceEventsAdaptiveGroups": {"enabled": True, "maxDuration": DAY, "notOlderThan": 7 * DAY},
+    "rumWebVitalsEventsAdaptiveGroups": {"enabled": True, "maxDuration": DAY, "notOlderThan": 7 * DAY},
+}
+RUM_SITES = [
+    {"site_tag": "s1t1s1t1s1t1s1t1s1t1s1t1s1t1s1t1", "host": "alpha.example",
+     "ruleset": {"zone_tag": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"}, "_zone": "alpha.example"},
+    {"site_tag": "s2t2s2t2s2t2s2t2s2t2s2t2s2t2s2t2", "host": "www.bravo.example", "ruleset": {},
+     "_zone": "bravo.example"},
+    {"site_tag": "s9t9s9t9s9t9s9t9s9t9s9t9s9t9s9t9", "host": "elsewhere.example", "ruleset": {},
+     "_zone": "elsewhere.example"},
+]
 BY_TAG = {tag: (name, limits) for name, tag, limits in ZONES}
 COUNTRIES = ["GB", "US", "DE", "FR", "JP", "BR", "IN", "XX"]
 STATUSES = [200, 301, 304, 404, 500, 503]
@@ -119,16 +170,101 @@ def _error(message):
     return {"data": None, "errors": [{"message": message}]}
 
 
+def _block(query, name):
+    m = re.search(name + r"\{([^}]*)\}", query)
+    return m.group(1).split() if m else []
+
+
+def _period_dim(dims):
+    for d in ("datetimeHour", "datetimeFifteenMinutes", "date", "datetime"):
+        if d in dims:
+            return d
+    return None
+
+
+PERIOD_S = {"datetimeHour": 3600, "datetimeFifteenMinutes": 900, "date": 86400, "datetime": 3600}
+
+
+def _periods(start, end, now, seconds):
+    """Whole periods p with start <= p < end that have ended by now."""
+    epoch = int(start.timestamp())
+    p = datetime.fromtimestamp(epoch - epoch % seconds, tz=timezone.utc)
+    if p < start:
+        p += timedelta(seconds=seconds)
+    out = []
+    while p < end and p + timedelta(seconds=seconds) <= now:
+        out.append(p)
+        p += timedelta(seconds=seconds)
+    return out
+
+
+def _period_value(dim, p):
+    return p.strftime("%Y-%m-%d") if dim == "date" else p.strftime(ISO)
+
+
+def _vocab(dim, zone):
+    if dim == "clientRequestHTTPHost":
+        return [zone, "www." + zone]
+    if dim == "requestHost":
+        return ["www." + zone]
+    return VOCAB.get(dim, ["x"])
+
+
+def generic_rows(zone, query, dataset, periods, pdim):
+    """Rows for any adaptive or RUM query: every combination of the requested dimensions, per period."""
+    dims = [d for d in _block(query, "dimensions") if d != pdim]
+    sums, avgs, quants = _block(query, "sum"), _block(query, "avg"), _block(query, "quantiles")
+    combos = [[]]
+    for d in dims:
+        combos = [c + [(d, v)] for c in combos for v in _vocab(d, zone)]
+    rows = []
+    for p in periods:
+        pv = _period_value(pdim, p)
+        for combo in combos:
+            key = (zone, dataset, pv) + tuple(combo)
+            count = _n(*key) % 40 + 1
+            row = {"count": count, "dimensions": dict([(pdim, pv)] + combo)}
+            if sums:
+                row["sum"] = {f: (_n(*(key + (f,))) % count + 1 if f != "edgeResponseBytes"
+                                  else 500 + _n(*(key + (f,))) % 9000) for f in sums}
+            if avgs:
+                row["avg"] = {f: 50 + _n(*(key + (f,))) % 900 for f in avgs}
+            if quants:
+                row["quantiles"] = {f: (round((_n(*(key + (f,))) % 300) / 1000.0, 3) if f.startswith("cumulative")
+                                        else 100 + _n(*(key + (f,))) % 4000) for f in quants}
+            rows.append(row)
+    if "count_DESC" in query:
+        rows.sort(key=lambda r: -r["count"])
+    m = re.search(r"limit:\s*(\d+)", query)
+    return rows[:int(m.group(1))] if m else rows
+
+
+def _window_error(lim, start, end, now):
+    if lim.get("enabled") is False:
+        return "this dataset is not available on the zone's plan"
+    if (end - start).total_seconds() > lim["maxDuration"]:
+        return "cannot request a time range wider than %ds" % lim["maxDuration"]
+    # A minute of slack, as the add-on and the mock read their clocks moments apart.
+    if start < now - timedelta(seconds=lim["notOlderThan"] + 60):
+        return "cannot request data older than %ds" % lim["notOlderThan"]
+    return None
+
+
 def graphql(body, auth_header, now=None):
     """(response, request record) for one GraphQL POST."""
     now = now or datetime.now(timezone.utc)
     query = body.get("query") or ""
     v = body.get("variables") or {}
-    kind = ("settings" if "settings{" in query.replace(" ", "") else
+    flat = query.replace(" ", "").replace("\n", "")
+    if "accounts(filter:{accountTag:$a})" in flat:
+        return account_graphql(query, flat, v, auth_header, now)
+    dims = _block(query, "dimensions")
+    kind = ("settings" if "settings{" in flat else
             "hourly" if "httpRequests1hGroups(" in query else
-            "device" if "httpRequestsAdaptiveGroups(" in query else "unknown")
+            ("device" if sorted(dims) == ["clientDeviceType", "datetimeHour"] else "adaptive")
+            if "httpRequestsAdaptiveGroups(" in query else "unknown")
     tag = v.get("z")
-    rec = {"kind": kind, "zone_tag": tag, "s": v.get("s"), "e": v.get("e")}
+    rec = {"kind": kind, "zone_tag": tag, "s": v.get("s"), "e": v.get("e"), "query": query}
     m = re.search(r"zoneTag:\s*\$z", query)
     if not m or tag not in BY_TAG:
         return _error("zone '%s' does not exist or you do not have access" % tag), rec
@@ -136,32 +272,75 @@ def graphql(body, auth_header, now=None):
     rec["zone"] = name
     if kind == "settings":
         return {"data": {"viewer": {"zones": [{"settings": limits}]}}, "errors": None}, rec
-    if kind not in ("hourly", "device"):
+    if kind == "unknown":
         return _error("unknown query"), rec
-    if not ("datetime_geq:$s" in query.replace(" ", "") and "datetime_lt:$e" in query.replace(" ", "")):
+    if not ("datetime_geq:$s" in flat and "datetime_lt:$e" in flat):
         return _error("the mock needs datetime_geq and datetime_lt filters"), rec
     dataset = "httpRequests1hGroups" if kind == "hourly" else "httpRequestsAdaptiveGroups"
     try:
         start, end = _parse(v["s"]), _parse(v["e"])
     except (KeyError, ValueError):
         return _error("bad time variables"), rec
-    lim = limits[dataset]
-    if (end - start).total_seconds() > lim["maxDuration"]:
-        return _error("cannot request a time range wider than %ds" % lim["maxDuration"]), rec
-    # A minute of slack, as the add-on and the mock read their clocks moments apart.
-    if start < now - timedelta(seconds=lim["notOlderThan"] + 60):
-        return _error("cannot request data older than %ds" % lim["notOlderThan"]), rec
+    err = _window_error(limits[dataset], start, end, now)
+    if err:
+        return _error(err), rec
     if name == BROKEN and kind == "hourly":
         # Echo the credential, as some upstream errors do: the add-on must not log it.
         return _error("internal error for request authorised by '%s'" % auth_header), rec
-    hours = _closed_hours(start, end, now)
-    if kind == "hourly":
-        groups = [hourly_group(name, h) for h in hours]
+    if kind in ("hourly", "device"):
+        hours = _closed_hours(start, end, now)
+        groups = [hourly_group(name, h) for h in hours] if kind == "hourly" else \
+            [r for h in hours for r in device_rows(name, h)]
+        with LOCK:
+            SERVED.extend({"zone": name, "dataset": kind, "hour": h.strftime(ISO)} for h in hours)
     else:
-        groups = [r for h in hours for r in device_rows(name, h)]
-    with LOCK:
-        SERVED.extend({"zone": name, "dataset": kind, "hour": h.strftime(ISO)} for h in hours)
+        pdim = _period_dim(dims)
+        if not pdim:
+            return _error("the mock needs a time dimension"), rec
+        periods = _periods(start, end, now, PERIOD_S[pdim])
+        groups = generic_rows(name, query, dataset, periods, pdim)
+        with LOCK:
+            SERVED.extend({"zone": name, "dataset": "adaptive", "granularity": pdim,
+                           "hour": p.strftime(ISO), "dims": sorted(d for d in dims if d != pdim)} for p in periods)
     return {"data": {"viewer": {"zones": [{dataset: groups}]}}, "errors": None}, rec
+
+
+def account_graphql(query, flat, v, auth_header, now):
+    account, site = v.get("a"), v.get("t")
+    rec = {"kind": "rum_settings" if "settings{" in flat else "rum", "account": account, "site_tag": site,
+           "s": v.get("s"), "e": v.get("e"), "query": query}
+    if not _account_ok(auth_header) or account != ACCOUNT:
+        return _error("not authorized for that account"), rec
+    if "settings{" in flat:
+        return {"data": {"viewer": {"accounts": [{"settings": RUM_SETTINGS}]}}, "errors": None}, rec
+    dataset = next((d for d in RUM_SETTINGS if d + "(" in query), None)
+    if not dataset:
+        return _error("unknown query"), rec
+    if "siteTag:$t" not in flat:
+        return _error("the mock needs a siteTag filter"), rec
+    sites = {s["site_tag"]: s for s in RUM_SITES}
+    if site not in sites:
+        return {"data": {"viewer": {"accounts": [{dataset: []}]}}, "errors": None}, rec
+    rec["zone"] = sites[site]["_zone"]
+    try:
+        start, end = _parse(v["s"]), _parse(v["e"])
+    except (KeyError, ValueError):
+        return _error("bad time variables"), rec
+    err = _window_error(RUM_SETTINGS[dataset], start, end, now)
+    if err:
+        return _error(err), rec
+    dims = _block(query, "dimensions")
+    pdim = _period_dim(dims)
+    periods = _periods(start, end, now, PERIOD_S[pdim])
+    groups = generic_rows(sites[site]["_zone"], query, dataset, periods, pdim)
+    with LOCK:
+        SERVED.extend({"zone": sites[site]["_zone"], "dataset": dataset, "granularity": pdim, "hour": p.strftime(ISO),
+                       "dims": sorted(d for d in dims if d != pdim)} for p in periods)
+    return {"data": {"viewer": {"accounts": [{dataset: groups}]}}, "errors": None}, rec
+
+
+def _account_ok(auth_header):
+    return _token_ok(auth_header) and not auth_header[len("Bearer "):].startswith("cftoknoacct")
 
 
 def _token_ok(auth_header):
@@ -209,6 +388,24 @@ class Handler(BaseHTTPRequestHandler):
                                         "result": None})
             return self._send(200, {"success": True, "errors": [],
                                     "result": {"id": "mocktokenid", "status": "active"}})
+        if url.path == "/client/v4/accounts":
+            self._record({"path": url.path, "auth_ok": ok})
+            if not ok:
+                return self._send(403, {"success": False, "errors": [{"code": 9109, "message": "Unauthorized"}]})
+            result = [{"id": ACCOUNT, "name": "Mock account"}] if _account_ok(auth) else []
+            return self._send(200, {"success": True, "errors": [], "result": result,
+                                    "result_info": {"page": 1, "per_page": 50, "count": len(result),
+                                                    "total_count": len(result), "total_pages": 1}})
+        m = re.match(r"^/client/v4/accounts/([^/]+)/rum/site_info/list$", url.path)
+        if m:
+            self._record({"path": "/client/v4/accounts/:id/rum/site_info/list", "auth_ok": ok})
+            if not _account_ok(auth) or m.group(1) != ACCOUNT:
+                return self._send(403, {"success": False, "errors": [{"code": 10000,
+                                                                       "message": "Authentication error"}]})
+            sites = [{k: v for k, v in s.items() if not k.startswith("_")} for s in RUM_SITES]
+            return self._send(200, {"success": True, "errors": [], "result": sites,
+                                    "result_info": {"page": 1, "per_page": 50, "count": len(sites),
+                                                    "total_count": len(sites), "total_pages": 1}})
         if url.path == "/client/v4/zones":
             page = max(1, int((q.get("page") or ["1"])[0]))
             per = max(1, min(PAGE_CAP, int((q.get("per_page") or ["20"])[0])))

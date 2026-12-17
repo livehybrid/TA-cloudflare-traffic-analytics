@@ -1,65 +1,141 @@
-"""AGGREGATE ONLY: no query may ask Cloudflare for paths, hosts, query strings,
-referrers, IP addresses, user agents or ASNs.
+"""No query may ask Cloudflare for client IPs, raw user agents, ASNs, query strings, fragments,
+cookies or other per-visitor identifiers. Paths, hosts and referrers only in the sets that are
+about them.
 
-The queries are found by parsing the collector's source for every string that
-is a GraphQL query (it selects viewer{...}), not through the module's own list of
-queries, so a new query cannot escape the check by not being listed.
+Two routes, neither through the modules' own lists of queries:
+- every string constant in the query modules, found by parsing their source;
+- every query the mock actually received during a run with every option on.
 """
 import ast
+import logging
 import re
 from pathlib import Path
 
 import pytest
 
 import cloudflare_collector as cc
+import cloudflare_datasets as cd
 
-FORBIDDEN = ("path", "host", "querystring", "requestquery", "referer", "referrer", "clientip", "ipclass",
-             "useragent", "uastring", "asn")
-SOURCE = (Path(__file__).resolve().parents[2] / "package" / "bin" / "cloudflare_collector.py").read_text()
-
-
-def _queries():
-    found = []
-    for node in ast.walk(ast.parse(SOURCE)):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "viewer{" in node.value.replace(" ", ""):
-            found.append(node.value)
-    return found
+BIN = Path(__file__).resolve().parents[2] / "package" / "bin"
+MODULES = ["cloudflare_collector.py", "cloudflare_datasets.py"]
+ALLOWED_USER_AGENT_PARTS = {"browser", "os"}  # userAgentBrowser and userAgentOS are families, not UA strings
 
 
-QUERIES = _queries()
+def words(identifier):
+    parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", identifier)
+    return [p.lower() for p in parts]
 
 
-def forbidden_fields(query):
-    # Field and argument names; "query" the GraphQL keyword is not a field.
-    names = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", query)) - {"query"}
-    return sorted(n for n in names if any(f in n.lower() for f in FORBIDDEN))
+def forbidden_in(identifier):
+    w = words(identifier)
+    if not w:
+        return False
+    if "ip" in w or "asn" in w or "cookie" in w or "cookies" in w or "fragment" in w or "session" in w:
+        return True
+    if "ray" in w or ("user" in w and "id" in w):
+        return True
+    if "query" in w and len(w) > 1:
+        return True
+    for i, x in enumerate(w[:-1]):
+        if x == "user" and w[i + 1] == "agent":
+            nxt = w[i + 2] if i + 2 < len(w) else ""
+            if nxt not in ALLOWED_USER_AGENT_PARTS:
+                return True
+    return False
 
 
-def test_found_every_query():
-    # Positive control: the parse finds the three queries the collector sends.
-    assert len(QUERIES) == 3
-    assert {cc.Q_SETTINGS, cc.Q_HOURLY, cc.Q_DEVICE} == set(QUERIES)
+def forbidden_fields(text):
+    names = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text)) - {"query"}
+    return sorted(n for n in names if forbidden_in(n))
 
 
-@pytest.mark.parametrize("query", QUERIES, ids=lambda q: re.search(r"(httpRequests\w+|settings)", q).group(1))
-def test_queries_ask_for_no_visitor_or_request_detail(query):
-    assert forbidden_fields(query) == []
+def _string_constants(path):
+    tree = ast.parse(path.read_text())
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body and \
+                isinstance(node.body[0], ast.Expr) and isinstance(getattr(node.body[0], "value", None), ast.Constant):
+            docstrings.add(id(node.body[0].value))
+    return [n.value for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings]
 
 
-@pytest.mark.parametrize("field", ["clientRequestPath", "clientRequestHTTPHost", "clientRequestQuery",
-                                   "clientRefererHost", "clientIP", "userAgent", "clientASNDescription",
-                                   "clientRequestReferer"])
+CONSTANTS = [(m, s) for m in MODULES for s in _string_constants(BIN / m)]
+GRAPHQL = [(m, s) for m, s in CONSTANTS if "{" in s and "}" in s]
+
+
+def test_found_the_queries():
+    # Positive control: the parse sees every query template the modules define.
+    texts = {s for _, s in GRAPHQL}
+    for mod in (cc, cd):
+        for name in dir(mod):
+            if name.startswith("Q_"):
+                assert getattr(mod, name) in texts, name
+    assert len(texts) >= 12
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_no_constant_names_a_forbidden_field(module):
+    found = [s for m, s in CONSTANTS if m == module]
+    assert found  # positive control
+    assert {s[:80]: forbidden_fields(s) for s in found if forbidden_fields(s)} == {}
+
+
+@pytest.mark.parametrize("field", ["clientRequestPath_x_clientIP", "clientIP", "clientIp", "userAgent",
+                                   "clientRequestUserAgent", "clientASNDescription", "clientAsn",
+                                   "clientRequestQuery", "queryString", "rayName", "sessionIdHash",
+                                   "fraudUserId", "requestCookie", "urlFragment", "IPClass"])
 def test_the_check_catches_forbidden_fields(field):
     # Positive control for the matcher itself.
-    assert forbidden_fields("query{viewer{zones{httpRequestsAdaptiveGroups{dimensions{%s}}}}}" % field) == [field]
+    assert forbidden_fields("dimensions{%s}" % field) == [field]
 
 
-ALLOWED = {"hour", "site", "basis", "sampled", "dimension", "value", "requests", "page_views", "unique_visitors",
-           "bytes", "cached_requests", "cached_bytes", "threats", "encrypted_requests", "visits", "id"}
+@pytest.mark.parametrize("field", ["userAgentBrowser", "userAgentOS", "clientRequestPath", "refererHost",
+                                   "countryName", "deviceType", "edgeResponseStatus", "clientSSLProtocol"])
+def test_the_check_allows_the_fields_the_sets_need(field):
+    assert forbidden_fields("dimensions{%s}" % field) == []
 
 
-def test_events_carry_only_the_shared_schema(mock):
-    from test_events import DEVICE_ROWS, GROUP
-    evs = cc.hourly_events("a.example", [GROUP]) + cc.device_events("a.example", DEVICE_ROWS)
-    assert {k for e in evs for k in e} <= ALLOWED
-    assert not any("source" in e for e in evs)  # would collide with Splunk's own source
+# ---- What the mock actually received ----
+EVERYTHING = {"include_request_details": "1", "include_paths": "1", "include_path_host": "1",
+              "include_rum_pageload": "1", "include_rum_referer_path": "1", "include_rum_performance": "1",
+              "include_availability": "1"}
+
+
+@pytest.fixture
+def received(mock):
+    out = []
+    for g in ("hour", "15m", "day"):
+        mock.reset()
+        client = cc.CloudflareClient("cftokQUERIEStest0123456789abcdef", mock.base)
+        cc.run_input(client, "cloudflare_traffic://q", "*", cc.Options.from_stanza(dict(EVERYTHING, granularity=g)),
+                     _Null(), _Null().write, cc.Redactor(logging.getLogger("q"), "x"))
+        out += [r["query"] for r in mock.requests() if r.get("query")]
+    return out
+
+
+class _Null:
+    def get(self, key):
+        return None
+
+    def set(self, key, value):
+        pass
+
+    def write(self, events, sourcetype=None):
+        pass
+
+
+def test_every_query_sent_is_clean(received):
+    assert len(received) > 20  # positive control: every set ran
+    bad = {q[:80]: forbidden_fields(q) for q in received if forbidden_fields(q)}
+    assert bad == {}
+
+
+def test_path_host_and_referer_only_in_their_own_sets(received):
+    for q in received:
+        about_paths = "clientRequestPath" in q
+        is_rum = "accounts(filter" in q
+        if not about_paths and not is_rum:
+            assert not re.search(r"Path|Host|referer", q), q[:200]
+        if "clientRequestHTTPHost" in q:
+            assert about_paths

@@ -55,3 +55,32 @@ def test_live_real_one_zone_lands(splunk):
     finally:
         splunk.request("DELETE", f"{NS}/{REST_ROOT}_cloudflare_traffic/cflive")
         splunk.request("DELETE", f"{NS}/{REST_ROOT}_account/cflive")
+
+
+def test_live_real_new_sets_land(splunk):
+    """Request details, paths and availability for one real zone (Free plan has the adaptive dataset)."""
+    zone = _first_zone()
+    st, body = splunk.request("POST", f"{NS}/{REST_ROOT}_account", data={"name": "cflive2", "api_token": TOKEN})
+    assert st in (200, 201), f"account refused by the real verify endpoint: {st}"
+    try:
+        st, body = splunk.request("POST", f"{NS}/{REST_ROOT}_cloudflare_traffic", data={
+            "name": "cflive2", "account": "cflive2", "zones": zone, "interval": "3600", "index": "main",
+            "include_totals": "0", "include_exact_dimensions": "0", "include_device": "0",
+            "include_request_details": "1", "include_paths": "1", "include_availability": "1",
+            "lookback_days": "1", "top_n_paths": "20"})
+        assert st in (200, 201), f"create input -> {st}: {body[:300]}"
+        want = {"cloudflare:traffic:dimensions", "cloudflare:traffic:paths", "cloudflare:availability"}
+        deadline = time.time() + 300
+        got = set()
+        while time.time() < deadline and not want <= got:
+            rows = splunk.search('search index=main sourcetype="cloudflare:*" source="cloudflare_traffic://cflive2" '
+                                 "| stats count by sourcetype", earliest="-8d", count=10)
+            got = {r["sourcetype"] for r in rows}
+            if not want <= got:
+                time.sleep(15)
+        assert want <= got, f"sourcetypes landed: {sorted(got)}"
+        hits = splunk.search(f"search (index=_internal OR index=main) {TOKEN} | head 1", earliest="0", count=1)
+        assert not hits, "the API token is in Splunk"
+    finally:
+        splunk.request("DELETE", f"{NS}/{REST_ROOT}_cloudflare_traffic/cflive2")
+        splunk.request("DELETE", f"{NS}/{REST_ROOT}_account/cflive2")

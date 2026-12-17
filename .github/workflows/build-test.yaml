@@ -261,10 +261,6 @@ jobs:
           echo "::add-mask::$TOKEN"
           echo "CF_API_TOKEN=$TOKEN" >> "$GITHUB_ENV"
 
-      - name: Schema discovery (temporary)
-        if: steps.op.outputs.run == 'true'
-        continue-on-error: true
-        run: python3 tests/live/schema_dump.py
       - name: Install UCC framework + pytest
         if: steps.op.outputs.run == 'true'
         run: pip install --upgrade splunk-add-on-ucc-framework pytest
