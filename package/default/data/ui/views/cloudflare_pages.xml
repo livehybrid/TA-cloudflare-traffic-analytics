@@ -1,0 +1,167 @@
+<dashboard version="2" theme="light">
+<label>Cloudflare traffic: pages</label>
+<description>Requests by path (sanitised; sampled).</description>
+<definition><![CDATA[
+{
+ "title": "Cloudflare traffic: pages",
+ "description": "Requests by path (sanitised; sampled).",
+ "dataSources": {
+  "ds_sites": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_paths` | stats count by site | sort site | fields site",
+    "queryParameters": {
+     "earliest": "-30d@d",
+     "latest": "now"
+    }
+   }
+  },
+  "ds_top": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_paths` site=\"$site$\" | stats sum(requests) as Requests sum(visits) as Visits sum(bytes) as Bytes by path | sort - Requests | head 50 | rename path as Path",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_trend": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_paths` site=\"$site$\" path!=\"(other)\" | timechart limit=10 useother=false sum(requests) by path",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  },
+  "ds_status": {
+   "type": "ds.search",
+   "options": {
+    "query": "`cloudflare_traffic_paths` site=\"$site$\" | stats sum(status_2xx) as 2xx sum(status_3xx) as 3xx sum(status_4xx) as 4xx sum(status_5xx) as 5xx sum(requests) as Requests by path | eval \"Error %\"=round(100*('4xx'+'5xx')/Requests,1) | sort - Requests | head 50 | rename path as Path",
+    "queryParameters": {
+     "earliest": "$tr.earliest$",
+     "latest": "$tr.latest$"
+    }
+   }
+  }
+ },
+ "visualizations": {
+  "v_note": {
+   "type": "splunk.markdown",
+   "options": {
+    "markdown": "From the input's *Per-path requests* tick-box, which is **off by default**. If this dashboard is empty, that set is off. Paths are sanitised before they are stored: query strings are dropped and IDs and tokens become `:id`. Paths outside the top N are summed as *(other)*."
+   }
+  },
+  "top": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_top"
+   },
+   "title": "Top paths"
+  },
+  "trend": {
+   "type": "splunk.line",
+   "dataSources": {
+    "primary": "ds_trend"
+   },
+   "title": "Requests over time, top 10 paths"
+  },
+  "status": {
+   "type": "splunk.table",
+   "dataSources": {
+    "primary": "ds_status"
+   },
+   "title": "Status by path"
+  }
+ },
+ "inputs": {
+  "input_tr": {
+   "type": "input.timerange",
+   "title": "Time range",
+   "options": {
+    "token": "tr",
+    "defaultValue": "-7d@h,now"
+   }
+  },
+  "input_site": {
+   "type": "input.dropdown",
+   "title": "Site",
+   "options": {
+    "token": "site",
+    "defaultValue": "*",
+    "items": [
+     {
+      "label": "All",
+      "value": "*"
+     }
+    ]
+   },
+   "dataSources": {
+    "primary": "ds_sites"
+   },
+   "encoding": {
+    "label": "primary[0]",
+    "value": "primary[0]"
+   }
+  }
+ },
+ "layout": {
+  "type": "absolute",
+  "options": {
+   "width": 1440,
+   "height": 1260,
+   "display": "auto-scale"
+  },
+  "structure": [
+   {
+    "item": "v_note",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 0,
+     "w": 1440,
+     "h": 80
+    }
+   },
+   {
+    "item": "top",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 80,
+     "w": 1440,
+     "h": 420
+    }
+   },
+   {
+    "item": "trend",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 500,
+     "w": 1440,
+     "h": 340
+    }
+   },
+   {
+    "item": "status",
+    "type": "block",
+    "position": {
+     "x": 0,
+     "y": 840,
+     "w": 1440,
+     "h": 420
+    }
+   }
+  ],
+  "globalInputs": [
+   "input_tr",
+   "input_site"
+  ]
+ },
+ "defaults": {}
+}
+]]></definition>
+</dashboard>

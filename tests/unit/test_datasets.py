@@ -290,3 +290,37 @@ def test_token_never_logged_with_every_set_on(mock, logger):
     text = "\n".join(logger.records)
     assert "authorised by" in text  # positive control: broken.example echoed the header
     assert TOKEN not in text
+
+
+# ---- The save-time check behind the input page's validator ----
+def check(mock, stanza, token=TOKEN):
+    return cc.check_availability(cc.CloudflareClient(token, mock.base), stanza.get("zones"),
+                                 cc.Options.from_stanza(stanza))
+
+
+def test_check_passes_when_some_zone_provides_each_set(mock):
+    assert check(mock, {"zones": "alpha.example, echo.example", "include_paths": "1"}) == []
+    assert check(mock, {"zones": "alpha.example"}) == []
+
+
+def test_check_refuses_a_set_no_chosen_zone_provides(mock):
+    msgs = check(mock, {"zones": "echo.example", "include_paths": "1"})
+    assert msgs == ["Per-path requests: not available for echo.example (not enabled on this plan)"]
+
+
+def test_check_refuses_web_analytics_where_no_site_exists(mock):
+    msgs = check(mock, {"zones": "delta.example", "include_rum_pageload": "1"})
+    assert msgs == ["Web Analytics page views: not available for delta.example (Web Analytics not enabled)"]
+
+
+def test_check_names_the_missing_permission(mock):
+    msgs = check(mock, {"zones": "alpha.example", "include_rum_performance": "1"}, token=NOACCT)
+    assert len(msgs) == 1 and msgs[0].startswith("Web Analytics performance and Core Web Vitals: not available for "
+                                                 "alpha.example (the token cannot see any account")
+
+
+def test_check_raises_when_cloudflare_cannot_be_reached():
+    client = cc.CloudflareClient(TOKEN, "http://127.0.0.1:9/client/v4", timeout=2)
+    with pytest.raises(Exception) as exc:
+        cc.check_availability(client, "alpha.example", cc.Options.from_stanza({"include_paths": "1"}))
+    assert exc.type.__module__.startswith("requests") or isinstance(exc.value, cc.CloudflareError)

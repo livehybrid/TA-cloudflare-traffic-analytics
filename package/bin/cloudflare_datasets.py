@@ -395,7 +395,8 @@ def map_rum_sites(sites, zone_tags):
 
 def availability_event(site, dataset, data_set, available, reason, settings=None, now=None, scope="zone"):
     settings = settings or {}
-    t = (now or datetime.now(timezone.utc)).replace(minute=0, second=0, microsecond=0).strftime(ISO)
+    # One event per run: the run's own time (to the second) is the period and part of the id.
+    t = (now or datetime.now(timezone.utc)).replace(microsecond=0).strftime(ISO)
     e = base_event(site, t, "run", "availability", sampled=False)
     e.update(cloudflare_dataset=dataset, data_set=data_set, scope=scope, available=bool(available),
              reason=reason, max_duration=settings.get("maxDuration"), not_older_than=settings.get("notOlderThan"),

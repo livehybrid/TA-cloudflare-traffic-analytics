@@ -673,3 +673,61 @@ def _rum_set(client, input_name, zone, tag, account, ds, settings, options, chec
     log.info("input=%s zone=%s dataset=%s wrote %d events for %s to %s", input_name, zone, ds, len(events),
              iso(start), iso(end))
     return 0
+
+
+# ---- Save-time check (the input page's validator) ----
+def check_availability(client, zones_text, options, max_zones=50):
+    """Messages for each ticked 1.1.0 data set that NO chosen zone can provide; [] when all are fine.
+
+    Raises CloudflareError or requests exceptions when Cloudflare cannot be asked;
+    the caller then warns instead of refusing.
+    """
+    zone_sets = [f for f in ("include_request_details", "include_paths") if getattr(options, f)]
+    rum_sets = [f for f in ("include_rum_pageload", "include_rum_performance") if getattr(options, f)]
+    if not zone_sets and not rum_sets:
+        return []  # only 1.0.0 sets: nothing to ask Cloudflare
+    wanted = parse_zones(zones_text)
+    visible = client.zones()
+    sites = (sorted(visible) if wanted == ["*"] else wanted)[:max_zones]
+    reasons = {}  # set flag -> {zone: reason}
+    provided = {}  # set flag -> [zones]
+    # Only the 1.1.0 sets are checked: an input that 1.0.0 accepted must still save.
+    for site in sites if zone_sets else []:
+        if site not in visible:
+            for f in zone_sets:
+                reasons.setdefault(f, {})[site] = "zone not visible to the token"
+            continue
+        limits = zone_settings(client, visible[site])
+        a = limits.get("httpRequestsAdaptiveGroups")
+        for f in zone_sets:
+            ok, why = _usable(a)
+            if ok:
+                provided.setdefault(f, []).append(site)
+            else:
+                reasons.setdefault(f, {})[site] = why
+    if rum_sets:
+        seen = [s for s in sites if s in visible]
+        account, rum_sites, reason = discover_rum(client, seen, visible, options, None)
+        if reason:
+            for f in rum_sets:
+                reasons[f] = {s: reason for s in sites}
+        else:
+            acct = client.graphql(cd.Q_ACCOUNT_SETTINGS, {"a": account}, "accounts") or {}
+            with_site = {z for z, _ in rum_sites}
+            for f in rum_sets:
+                name = "rum_pageload" if f == "include_rum_pageload" else "rum_performance"
+                for site in sites:
+                    if site not in with_site:
+                        reasons.setdefault(f, {})[site] = "Web Analytics not enabled"
+                        continue
+                    bad = [why for ok, why in (_usable(acct.get(ds)) for ds in _rum_datasets(name)) if not ok]
+                    if bad:
+                        reasons.setdefault(f, {})[site] = bad[0]
+                    else:
+                        provided.setdefault(f, []).append(site)
+    out = []
+    for f in zone_sets + rum_sets:
+        if not provided.get(f):
+            detail = ", ".join("%s (%s)" % (z, r) for z, r in sorted(reasons.get(f, {}).items())) or "no zones"
+            out.append("%s: not available for %s" % (SET_LABELS[f], detail))
+    return out

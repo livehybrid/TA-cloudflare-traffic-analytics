@@ -9,6 +9,13 @@
     <view name="cloudflare_browsers_devices"/>
     <view name="cloudflare_cache"/>
   </collection>
+  <collection label="Data sets">
+    <view name="cloudflare_availability"/>
+    <view name="cloudflare_request_details"/>
+    <view name="cloudflare_pages"/>
+    <view name="cloudflare_web_analytics"/>
+    <view name="cloudflare_performance"/>
+  </collection>
   <view name="inputs"/>
   <view name="configuration"/>
   <view name="search"/>

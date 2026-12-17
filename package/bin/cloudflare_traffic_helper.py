@@ -80,11 +80,12 @@ def stream_events(inputs: smi.InputDefinition, ew: smi.EventWriter):
             client = cc.CloudflareClient(token, cc.api_base())
             index = item.get("index") or "default"
 
-            def write(events, index=index):
+            def write(events, sourcetype=cc.SOURCETYPE, index=index):
                 for event in events:
-                    ew.write_event(smi.Event(data=cc.event_json(event), index=index, sourcetype=cc.SOURCETYPE))
+                    ew.write_event(smi.Event(data=cc.event_json(event), index=index, sourcetype=sourcetype))
 
-            done, failed = cc.run_input(client, input_name, item.get("zones"), truthy(item.get("include_device")),
+            # Keys the stanza lacks (an input saved by 1.0.0) take the 1.0.0 behaviour.
+            done, failed = cc.run_input(client, input_name, item.get("zones"), cc.Options.from_stanza(item),
                                         KVCheckpoints(session_key, server_uri), write, safe)
             safe.info("input=%s finished: %d zone(s) written, %d failed", input_name, done, failed)
         except Exception as exc:

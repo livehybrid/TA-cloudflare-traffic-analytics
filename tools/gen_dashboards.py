@@ -16,6 +16,12 @@ VIEWS = pathlib.Path(__file__).resolve().parent.parent / "package" / "default" /
 B = '`cloudflare_traffic_events` site="$site$"'
 W = 1440
 
+LINKS = ("**More:** [Traffic over time](cloudflare_traffic_over_time) | [Countries](cloudflare_countries) | "
+         "[Status and errors](cloudflare_status_errors) | [Threats](cloudflare_threats) | "
+         "[Browsers and devices](cloudflare_browsers_devices) | [Cache](cloudflare_cache) | "
+         "[Availability](cloudflare_availability) | [Request details](cloudflare_request_details) | "
+         "[Pages](cloudflare_pages) | [Web Analytics](cloudflare_web_analytics) | "
+         "[Performance and Core Web Vitals](cloudflare_performance)")
 NOTE_AGG = ("Aggregate counts only: no paths, hosts, referrers, query strings or IP addresses are collected. "
             "Counts include bots and scanners; *page views* is the closest to people reading a site.")
 
@@ -57,10 +63,9 @@ def choropleth(title, ds, value_field, description=None):
     })
 
 
-def dashboard(name, title, description, rows):
+def dashboard(name, title, description, rows, sites_macro="`cloudflare_traffic_events` dimension=total"):
     """rows: list of rows; each row a list of (id, height, visualization, data sources dict)."""
-    data_sources = {"ds_sites": search('`cloudflare_traffic_events` dimension=total | stats count by site '
-                                       '| sort site | fields site', time=False)}
+    data_sources = {"ds_sites": search(sites_macro + ' | stats count by site | sort site | fields site', time=False)}
     data_sources["ds_sites"]["options"]["queryParameters"] = {"earliest": "-30d@d", "latest": "now"}
     visualizations, structure = {}, []
     y = 0
@@ -118,6 +123,7 @@ def main():
     dashboard("cloudflare_overview", "Cloudflare traffic: overview",
               "Hourly aggregate Cloudflare traffic for each site.", [
                   [("v_note", 90, markdown("**Cloudflare traffic for each site, by hour.** " + NOTE_AGG), {})],
+                  [("v_links", 60, markdown(LINKS), {})],
                   [single("kpi_req", "Requests", B + " dimension=total | stats sum(requests) as Requests"),
                    single("kpi_pv", "Page views", B + " dimension=total | stats sum(page_views) as \"Page views\""),
                    single("kpi_thr", "Threats", B + " dimension=total | stats sum(threats) as Threats"),
@@ -234,5 +240,130 @@ def main():
               ])
 
 
+def new_dashboards():
+    """The 1.1.0 dashboards, one per optional data set."""
+    av = '`cloudflare_availability` site="$site$"'
+    dashboard("cloudflare_availability", "Cloudflare traffic: availability",
+              "Which data sets each zone's plan provides.", [
+                  [("v_note", 80, markdown(
+                      "From the input's *Availability events* tick-box: one event per zone, data set and run. "
+                      "If this is empty, tick it on an input. Unavailable sets are skipped by the input, with "
+                      "the reason in its log."), {})],
+                  [single("kpi_unavail", "Unavailable (zone, data set) pairs, latest run",
+                          av + " | stats latest(available) as available by site data_set "
+                               "| where available=\"false\" | stats count as Unavailable")],
+                  [one("table", 480, viz("splunk.table", "Latest availability by zone and data set", None),
+                       av + " | stats latest(available) as Available latest(reason) as Reason "
+                            "latest(max_duration) as \"Max window (s)\" latest(not_older_than) as \"History (s)\" "
+                            "latest(_time) as Checked by site data_set cloudflare_dataset "
+                            "| eval Checked=strftime(Checked, \"%Y-%m-%d %H:%M\") "
+                            "| rename site as Site, data_set as \"Data set\", cloudflare_dataset as \"Cloudflare dataset\"")],
+              ], sites_macro="`cloudflare_availability`")
+
+    d = '`cloudflare_traffic_details` site="$site$"'
+    dashboard("cloudflare_request_details", "Cloudflare traffic: request details",
+              "Content type, cache status, HTTP and TLS versions (sampled).", [
+                  [("v_note", 60, markdown(
+                      "From the input's *Request details* tick-box. Cloudflare samples these counts. "
+                      "If this is empty, tick it on an input."), {})],
+                  [one("ct", 340, viz("splunk.bar", "Requests by content type", None),
+                       d + " dimension=content_type | stats sum(requests) as Requests by value | sort - Requests "
+                           "| head 15 | rename value as \"Content type\""),
+                   one("cache", 340, viz("splunk.pie", "Requests by cache status", None),
+                       d + " dimension=cache_status | stats sum(requests) as Requests by value "
+                           "| rename value as \"Cache status\"")],
+                  [one("http", 320, viz("splunk.column", "HTTP version over time", None, {"stackMode": "stacked"}),
+                       d + " dimension=http_protocol | timechart sum(requests) by value"),
+                   one("tls", 320, viz("splunk.column", "TLS version over time", None, {"stackMode": "stacked"}),
+                       d + " dimension=tls_protocol | timechart sum(requests) by value")],
+                  [one("status", 300, viz("splunk.column", "Responses by status class", None, {"stackMode": "stacked"}),
+                       d + " dimension=status_class | timechart sum(requests) by value")],
+              ], sites_macro="`cloudflare_traffic_details`")
+
+    pth = '`cloudflare_traffic_paths` site="$site$"'
+    dashboard("cloudflare_pages", "Cloudflare traffic: pages",
+              "Requests by path (sanitised; sampled).", [
+                  [("v_note", 80, markdown(
+                      "From the input's *Per-path requests* tick-box, which is **off by default**. If this "
+                      "dashboard is empty, that set is off. Paths are sanitised before they are stored: query "
+                      "strings are dropped and IDs and tokens become `:id`. Paths outside the top N are summed "
+                      "as *(other)*."), {})],
+                  [one("top", 420, viz("splunk.table", "Top paths", None),
+                       pth + " | stats sum(requests) as Requests sum(visits) as Visits sum(bytes) as Bytes by path "
+                             "| sort - Requests | head 50 | rename path as Path")],
+                  [one("trend", 340, viz("splunk.line", "Requests over time, top 10 paths", None),
+                       pth + " path!=\"(other)\" | timechart limit=10 useother=false sum(requests) by path")],
+                  [one("status", 420, viz("splunk.table", "Status by path", None),
+                       pth + " | stats sum(status_2xx) as 2xx sum(status_3xx) as 3xx sum(status_4xx) as 4xx "
+                             "sum(status_5xx) as 5xx sum(requests) as Requests by path "
+                             "| eval \"Error %\"=round(100*('4xx'+'5xx')/Requests,1) | sort - Requests | head 50 "
+                             "| rename path as Path")],
+              ], sites_macro="`cloudflare_traffic_paths`")
+
+    w = '`cloudflare_rum_pageload` site="$site$"'
+    dashboard("cloudflare_web_analytics", "Cloudflare traffic: Web Analytics",
+              "Page views and visits from Cloudflare Web Analytics (real browsers).", [
+                  [("v_note", 70, markdown(
+                      "From the input's *Web Analytics page views* tick-box, which is **off by default** and needs "
+                      "Web Analytics on the zone and the token permission Account Analytics Read. Paths are "
+                      "sanitised; referrers are host names unless the input also keeps referrer paths."), {})],
+                  [single("kpi_pv", "Page views", w + " dimension=device | stats sum(page_views) as \"Page views\""),
+                   single("kpi_visits", "Visits", w + " dimension=device | stats sum(visits) as Visits")],
+                  [line("pv_t", "Page views over time", w + " dimension=device | timechart sum(page_views) by site", h=300)],
+                  [one("pages", 400, viz("splunk.table", "Top pages", None),
+                       w + " dimension=path | stats sum(page_views) as \"Page views\" sum(visits) as Visits by value "
+                           "| sort - \"Page views\" | head 25 | rename value as Page"),
+                   one("refs", 400, viz("splunk.table", "Top referrers", None),
+                       w + " dimension=referer | stats sum(page_views) as \"Page views\" by value "
+                           "| sort - \"Page views\" | head 25 | rename value as Referrer")],
+                  [one("countries", 340, viz("splunk.bar", "Countries", None),
+                       w + " dimension=country | stats sum(page_views) as \"Page views\" by value "
+                           "| sort - \"Page views\" | head 15 | rename value as Country"),
+                   one("browsers", 340, viz("splunk.pie", "Browsers", None),
+                       w + " dimension=browser | stats sum(page_views) as \"Page views\" by value"),
+                   one("os", 340, viz("splunk.pie", "Operating systems", None),
+                       w + " dimension=os | stats sum(page_views) as \"Page views\" by value"),
+                   one("devices", 340, viz("splunk.pie", "Devices", None),
+                       w + " dimension=device | stats sum(page_views) as \"Page views\" by value")],
+              ], sites_macro="`cloudflare_rum_pageload`")
+
+    pf = '`cloudflare_rum_performance` site="$site$"'
+    vit = pf + " dataset=rum_web_vitals"
+    dashboard("cloudflare_performance", "Cloudflare traffic: performance and Core Web Vitals",
+              "Page load timings and Core Web Vitals from Cloudflare Web Analytics.", [
+                  [("v_note", 70, markdown(
+                      "From the input's *Web Analytics performance and Core Web Vitals* tick-box (off by default). "
+                      "Percentiles are Cloudflare's per period; where sanitising merged several paths into one, "
+                      "they are averaged by sample count (*merged*=true). Times are in milliseconds."), {})],
+                  [line("vitals_t", "Core Web Vitals, 75th percentile (ms)",
+                        vit + " path=\"(all)\" | timechart avg(largestContentfulPaintP75) as LCP "
+                              "avg(interactionToNextPaintP75) as INP avg(firstInputDelayP75) as FID", h=300),
+                   line("cls_t", "Cumulative Layout Shift, 75th percentile",
+                        vit + " path=\"(all)\" | timechart avg(cumulativeLayoutShiftP75) as CLS", h=300)],
+                  [one("shares", 420, viz("splunk.table", "Good, needs improvement and poor by page (%)", None),
+                       vit + " path!=\"(all)\" | stats sum(lcpGood) as lg sum(lcpNeedsImprovement) as ln sum(lcpPoor) as lp "
+                             "sum(lcpTotal) as lt sum(inpGood) as ig sum(inpPoor) as ip sum(inpTotal) as it "
+                             "sum(clsGood) as cg sum(clsPoor) as cp sum(clsTotal) as ct "
+                             "avg(largestContentfulPaintP75) as \"LCP p75\" avg(interactionToNextPaintP75) as \"INP p75\" "
+                             "avg(cumulativeLayoutShiftP75) as \"CLS p75\" sum(samples) as Samples by path "
+                             "| eval \"LCP good %\"=round(100*lg/lt,1), \"LCP needs improvement %\"=round(100*ln/lt,1), "
+                             "\"LCP poor %\"=round(100*lp/lt,1), \"INP good %\"=round(100*ig/it,1), \"INP poor %\"=round(100*ip/it,1), "
+                             "\"CLS good %\"=round(100*cg/ct,1), \"CLS poor %\"=round(100*cp/ct,1) "
+                             "| sort - Samples | head 30 | fields path Samples \"LCP p75\" \"LCP good %\" "
+                             "\"LCP needs improvement %\" \"LCP poor %\" \"INP p75\" \"INP good %\" \"INP poor %\" "
+                             "\"CLS p75\" \"CLS good %\" \"CLS poor %\" | rename path as Page")],
+                  [one("breakdown", 340, viz("splunk.column", "Page load breakdown, 75th percentile (ms)", None,
+                                             {"stackMode": "stacked"}),
+                       pf + " dataset=rum_performance path=\"(all)\" | timechart avg(dnsTimeP75) as DNS "
+                            "avg(connectionTimeP75) as Connect avg(requestTimeP75) as Request "
+                            "avg(responseTimeP75) as Response"),
+                   line("load", "Page load and first paint, 75th percentile (ms)",
+                        pf + " dataset=rum_performance path=\"(all)\" | timechart avg(pageLoadTimeP75) as \"Page load\" "
+                             "avg(firstPaintP75) as \"First paint\" avg(firstContentfulPaintP75) as \"First contentful paint\"",
+                        h=340)],
+              ], sites_macro="`cloudflare_rum_performance`")
+
+
 if __name__ == "__main__":
     main()
+    new_dashboards()

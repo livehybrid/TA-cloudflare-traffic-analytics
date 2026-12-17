@@ -166,8 +166,19 @@ MOCK = os.environ.get("MOCK_URL", "http://127.0.0.1:8080").rstrip("/")
 NS = f"/servicesNS/nobody/{APP}"
 REST_ROOT = "ta_cloudflare_traffic_analytics"
 INDEX = "cloudflare"  # the macro's default, so the dashboards see these events
-GOOD_ZONES = ["alpha.example", "bravo.example", "charlie.example", "delta.example"]
+GOOD_ZONES = ["alpha.example", "bravo.example", "charlie.example", "delta.example", "echo.example"]
+RUM_ZONES = ["alpha.example", "bravo.example"]  # the zones with a Web Analytics site in the mock
+NO_ADAPTIVE_ZONE = "echo.example"  # its plan has no adaptive dataset
 BROKEN_ZONE = "broken.example"
+
+
+# The full input: every 1.1.0 set on, every 1.0.0 set off.
+FULL = {"zones": "*", "interval": "30", "index": INDEX, "include_totals": "0", "include_exact_dimensions": "0",
+        "include_device": "0", "include_request_details": "1", "include_paths": "1", "include_path_host": "1",
+        "include_rum_pageload": "1", "include_rum_referer_path": "1", "include_rum_performance": "1",
+        "include_availability": "1", "granularity": "hour", "lookback_days": "2", "top_n_paths": "5"}
+NEW_SOURCETYPES = ["cloudflare:traffic:dimensions", "cloudflare:traffic:paths", "cloudflare:rum:pageload",
+                   "cloudflare:rum:performance", "cloudflare:availability"]
 
 
 def mock_get(path):
@@ -188,7 +199,8 @@ class Traffic:
         # Unique per run, letters and digits only, so a search for it is one exact term.
         self.token = "cftok" + _uuid.uuid4().hex
         self.account = "cfmock"
-        self.input = "cfmock_all"
+        self.input = "cfmock_all"  # 1.0.0 keys only: the upgrade-style input
+        self.full = "cfmock_full"  # every 1.1.0 set on, the 1.0.0 sets off
 
     def setup(self):
         s = self.splunk
@@ -205,8 +217,14 @@ class Traffic:
         assert st in (200, 201), f"create input -> {st}: {body[:400]}"
         st, body = s.request("POST", f"{NS}/data/inputs/cloudflare_traffic/{self.input}/enable")
         assert st == 200, f"enable input -> {st}: {body[:300]}"
+        st, body = s.request("POST", f"{NS}/{REST_ROOT}_cloudflare_traffic", data=dict(FULL, name=self.full,
+                                                                                         account=self.account))
+        assert st in (200, 201), f"create full input -> {st}: {body[:400]}"
+        st, body = s.request("POST", f"{NS}/data/inputs/cloudflare_traffic/{self.full}/enable")
+        assert st == 200, f"enable full input -> {st}: {body[:300]}"
 
     def teardown(self):
+        self.splunk.request("DELETE", f"{NS}/{REST_ROOT}_cloudflare_traffic/{self.full}")
         self.splunk.request("DELETE", f"{NS}/{REST_ROOT}_cloudflare_traffic/{self.input}")
         self.splunk.request("DELETE", f"{NS}/{REST_ROOT}_account/{self.account}")
 
@@ -238,6 +256,22 @@ class Traffic:
             time.sleep(10)
         return landed, served
 
+    def full_sourcetypes(self):
+        rows = self.splunk.search(f'search index={INDEX} source="cloudflare_traffic://{self.full}" '
+                                  "| stats count by sourcetype", earliest="-10d", count=0)
+        return {r["sourcetype"]: int(r["count"]) for r in rows}
+
+    def wait_full(self, timeout=300):
+        """Wait until every 1.1.0 sourcetype has landed from the full input and it has run twice."""
+        deadline = time.time() + timeout
+        got = {}
+        while time.time() < deadline:
+            got = self.full_sourcetypes()
+            if set(NEW_SOURCETYPES) <= set(got) and self.runs() >= 4:
+                break
+            time.sleep(10)
+        return got
+
     def addon_log(self, extra="", count=60):
         rows = self.splunk.search(
             f"search index=_internal source=*ta_cloudflare_traffic_analytics_cloudflare_traffic.log* {extra} "
@@ -256,4 +290,6 @@ def traffic(splunk):
 @pytest.fixture(scope="session")
 def waited(traffic):
     """Wait once per session for the events to land; tests make their own assertions."""
-    return traffic.wait_landed()
+    landed = traffic.wait_landed()
+    traffic.wait_full()
+    return landed
