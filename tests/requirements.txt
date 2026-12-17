@@ -1,4 +1,4 @@
 # Integration and unit test deps. The integration suite talks to Splunk over
 # stdlib urllib; the unit tests need requests (the collector uses it).
 pytest>=9.2.0,<10
-requests>=2.32.0
+requests>=2.34.2

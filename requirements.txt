@@ -5,4 +5,4 @@
 splunk-add-on-ucc-framework>=6.6.1
 splunk-appinspect>=4.4.1
 pytest>=9.2.0
-requests>=2.32.0
+requests>=2.34.2
