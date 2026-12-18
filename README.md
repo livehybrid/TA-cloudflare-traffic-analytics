@@ -4,6 +4,8 @@
 Splunk through the Cloudflare GraphQL Analytics API, with twelve Dashboard Studio dashboards. It
 works on the Free and Pro plans and needs one read-only API token.
 
+Get it from Splunkbase: [app 10968](https://splunkbase.splunk.com/app/10968).
+
 Each data set is a tick-box on the input. Out of the box an input collects what 1.0.0 did (zone
 totals, the exact dimensions and the sampled device breakdown); everything added in 1.1.0 is off
 until you tick it.
