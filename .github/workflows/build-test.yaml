@@ -327,20 +327,20 @@ jobs:
       - integration-test
     uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish.yml@v1
 
-  # TODO(Splunkbase): enable after William's first manual upload gives the
-  # add-on a Splunkbase app id. Set app_id below, add the SPLUNKBASE_USERNAME
-  # and SPLUNKBASE_PASSWORD secrets, and only then set the repo variable
-  # SPLUNKBASE_PUBLISH_ENABLED=true (it stays unset until then; uploads are
-  # off without it). Splunkbase releases cannot be deleted.
-  # publish-splunkbase:
-  #   needs:
-  #     - publish-gh
-  #     - quality-appinspect-api
-  #   permissions:
-  #     contents: read
-  #   uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish-splunkbase.yml@v1
-  #   with:
-  #     app_id: "TODO"
-  #   secrets:
-  #     splunkbase_username: ${{ secrets.SPLUNKBASE_USERNAME }}
-  #     splunkbase_password: ${{ secrets.SPLUNKBASE_PASSWORD }}
+  publish-splunkbase:
+    # Tag runs only: needs the GitHub release (every CLI gate + integration
+    # tests) and Splunk's hosted AppInspect. Uploads stay off unless the repo
+    # variable SPLUNKBASE_PUBLISH_ENABLED=true. The compatibility list is the
+    # shared splunk-versions.json, the same file the integration matrix uses.
+    # Listing: https://splunkbase.splunk.com/app/10968
+    needs:
+      - publish-gh
+      - quality-appinspect-api
+    permissions:
+      contents: read
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish-splunkbase.yml@v1
+    with:
+      app_id: "10968"
+    secrets:
+      splunkbase_username: ${{ secrets.SPLUNKBASE_USERNAME }}
+      splunkbase_password: ${{ secrets.SPLUNKBASE_PASSWORD }}
