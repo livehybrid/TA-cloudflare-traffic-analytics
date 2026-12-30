@@ -23,8 +23,8 @@ Each "nothing found" has a positive control through the same route: a string tha
 there, and is. Without one, a search or grep that cannot find anything at all would pass.
 
 A token is never written into a search string as it stands: splunkd records every search in
-_audit, so the test would plant the very thing it looks for. Searches build each needle from
-two halves (_needle), and greps read it from stdin, never from a command line.
+_audit and in the search history, so the test would plant the very thing it looks for. Searches
+build each needle from 7-character pieces (_needle), and greps read it from stdin, never from a command line.
 
 File name: it sorts after the other suites, so their inputs have run (and failed, on the
 broken zone) by now, and their lines are in the files this one reads.
@@ -80,9 +80,10 @@ INPUTS = {
 
 
 def _needle(text):
-    """An eval expression whose value is `text`, without `text` appearing in it."""
-    half = len(text) // 2
-    return '"{}"."{}"'.format(text[:half], text[half:])
+    """An eval expression whose value is `text`, built from 7-character pieces, so neither a
+    token nor its 20-character head appears in the search (splunkd keeps the search string in
+    _audit and in the user's search history, etc/users/*/search/history)."""
+    return ".".join(f'"{text[i:i + 7]}"' for i in range(0, len(text), 7))
 
 
 def _hits(splunk, base, needles, earliest="-30d"):
@@ -152,8 +153,8 @@ def run(splunk):
 
         deadline = time.time() + 360
         while time.time() < deadline:
-            if (_addon_lines("input=hyg_all finished") and _addon_lines("input=hyg_noacct finished")
-                    and [ln for ln in _addon_lines("input=hyg_all zone=broken.example") if "failed" in ln]):
+            if (_addon_lines("input=cloudflare_traffic://hyg_all finished") and _addon_lines("input=cloudflare_traffic://hyg_noacct finished")
+                    and [ln for ln in _addon_lines("input=cloudflare_traffic://hyg_all zone=broken.example") if "failed" in ln]):
                 break
             time.sleep(10)
         time.sleep(30)  # late lines, and _internal indexing the log files
@@ -199,8 +200,8 @@ def test_every_route_ran_with_its_token(run, splunk):
     st, body = run.refused
     assert st >= 400 and "Invalid API Token" in body, f"the rejected token was not refused: {st} {body[:300]}"
     assert run.rejected_verify_calls >= 1, "the handler never sent the rejected token to Cloudflare"
-    assert _addon_lines("input=hyg_all finished"), "the GOOD input never finished a run"
-    assert _addon_lines("input=hyg_noacct finished"), "the NOACCT input never finished a run"
+    assert _addon_lines("input=cloudflare_traffic://hyg_all finished"), "the GOOD input never finished a run"
+    assert _addon_lines("input=cloudflare_traffic://hyg_noacct finished"), "the NOACCT input never finished a run"
     assert splunk.search(f"search index={INDEX} | head 1", earliest="-30d", count=1), "nothing indexed"
     st, body = splunk.request("GET", f"{NS}/storage/passwords", params={"output_mode": "json", "count": "0"})
     stored = [e["content"].get("clear_password", "") for e in json.loads(body)["entry"]]
@@ -212,18 +213,18 @@ def test_every_route_ran_with_its_token(run, splunk):
 def test_the_echoed_token_was_redacted(run):
     # Positive control for the redaction itself: the broken zone's error carries the
     # Authorization header back, and the log line shows the mask where the token was.
-    lines = [ln for ln in _addon_lines("input=hyg_all zone=broken.example") if "authorised by" in ln]
+    lines = [ln for ln in _addon_lines("input=cloudflare_traffic://hyg_all zone=broken.example") if "authorised by" in ln]
     assert lines, "the broken zone's echoed error never reached the add-on log"
-    assert all("<redacted>" in ln for ln in lines), lines[:2]
+    assert all("<redacted>" in ln for ln in lines), [ln.split("authorised by", 1)[1][:40] for ln in lines[:2]]
 
 
 def test_log_files_hold_this_runs_lines(run):
-    assert _grep_files("input=hyg_all", LOG_DIR), f"no line of this run under {LOG_DIR}"
+    assert _grep_files("input=cloudflare_traffic://hyg_all", LOG_DIR), f"no line of this run under {LOG_DIR}"
 
 
 @pytest.mark.parametrize("label", _labels())
 def test_token_is_in_no_log_file(run, label):
-    assert _grep_files("input=hyg_all", LOG_DIR), "positive control"
+    assert _grep_files("input=cloudflare_traffic://hyg_all", LOG_DIR), "positive control"
     found = _grep_files(NEEDLES[label], LOG_DIR)
     assert not found, f"{label} is in {found}"
 
@@ -231,7 +232,7 @@ def test_token_is_in_no_log_file(run, label):
 @pytest.mark.parametrize("label", _labels())
 def test_token_is_in_no_index(run, splunk, label):
     hits = _hits(splunk, "index=* OR index=_*",
-                 {label: NEEDLES[label], "CONTROL_LOG": "input=hyg_all", "CONTROL_EVENT": "alpha.example"})
+                 {label: NEEDLES[label], "CONTROL_LOG": "input=cloudflare_traffic://hyg_all", "CONTROL_EVENT": "alpha.example"})
     assert hits.pop("CONTROL_LOG", 0) > 0, "positive control: _internal holds no line of this run"
     assert hits.pop("CONTROL_EVENT", 0) > 0, "positive control: no event names a mock zone"
     assert not hits, f"in an index: {hits}"
