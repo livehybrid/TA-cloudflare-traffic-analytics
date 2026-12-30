@@ -6,10 +6,19 @@
 # stays Python 3.9 compatible (the unit job runs it on 3.9 too).
 #   - splunktaucclib >= 8.2.0 : floor required by the current ucc-gen; the generated
 #     REST handlers use it.
-#   - solnlib >= 5.5.0 : conf_manager.get_log_level and the KV store checkpointer.
+#   - solnlib : conf_manager.get_log_level and the KV store checkpointer.
 #
-splunktaucclib>=8.2.0
-solnlib>=5.5.0
-splunk-sdk>=3.0.2
-requests>=2.34.2
+# Each runtime library is capped below its next major, so a new major arrives as a
+# Dependabot pull request that runs the full Splunk matrix, instead of being vendored
+# unseen by the next build. solnlib 9.0.0 reached this add-on that way: main has
+# shipped it since the floor was 5.5.0. The floors are what main built and tested on
+# 30 Dec 2026 (solnlib 9.0.0, splunktaucclib 8.2.0, splunk-sdk 3.0.2, requests 2.34.2).
+# Raise a cap in the same pull request that adopts the new major. certifi stays
+# floor-only: a newer CA bundle is always wanted. tests/ci/check_lib_caps.py enforces
+# this in the package job.
+#
+splunktaucclib>=8.2.0,<9
+solnlib>=9.0.0,<10
+splunk-sdk>=3.0.2,<4
+requests>=2.34.2,<3
 certifi>=2026.11.20  # drops emSign ECC Root CA - G3 (eMudhra intermediate CA key compromise, Oct 2026)
