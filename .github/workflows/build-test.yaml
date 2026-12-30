@@ -165,6 +165,11 @@ jobs:
           [ -n "$v" ] || { echo "::error::no version in the tarball's app.conf"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "::notice::Testing ${tarballs[0]} (app.conf version $v)"
+          # An untouched copy for the upgrade test: stage/ is the running app, which the
+          # release install overwrites.
+          rm -r -f build
+          mkdir -p build/TA-cloudflare-traffic-analytics
+          tar -xzf "${tarballs[0]}" -C build/TA-cloudflare-traffic-analytics --strip-components=1
           # Point the add-on at the mock Cloudflare through the app-local
           # override file (splunkd does not pass environment variables to
           # modular inputs, so the file is the reliable seam).
@@ -214,19 +219,21 @@ jobs:
           container: ta_cloudflare_splunk
           app: TA-cloudflare-traffic-analytics
 
-      # Upgrade from the latest release: there is no release yet. Enable this
-      # step after v0.1.0 is published (copy tests/upgrade/upgrade_from_release.py
-      # from TA-octopusenergy and adapt it).
-      # - name: Upgrade from the latest release
-      #   if: ${{ !cancelled() }}
-      #   env:
-      #     GITHUB_TOKEN: ${{ github.token }}
-      #     SPLUNK_MGMT_URL: https://127.0.0.1:8089
-      #     SPLUNK_USER: admin
-      #     SPLUNK_PASSWORD: Changeme1!
-      #     SPLUNK_CONTAINER: ta_cloudflare_splunk
-      #     NEW_BUILD: output/TA-cloudflare-traffic-analytics
-      #   run: pytest tests/upgrade/upgrade_from_release.py -v -ra
+      # Last, because it swaps the add-on under Splunk and restarts it twice: the latest
+      # release is installed and configured, then this build over it. Skips with a visible
+      # notice when the build IS the latest release (main equals the tag after a release).
+      - name: Upgrade from the latest release
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SPLUNK_MGMT_URL: https://127.0.0.1:8089
+          SPLUNK_USER: admin
+          SPLUNK_PASSWORD: Changeme1!
+          SPLUNK_CONTAINER: ta_cloudflare_splunk
+          MOCK_URL: http://127.0.0.1:8080
+          NEW_BUILD: build/TA-cloudflare-traffic-analytics
+        run: pytest tests/upgrade/upgrade_from_release.py -v -ra -rs -p no:cacheprovider
 
       - name: Diagnostics on failure
         if: failure()
