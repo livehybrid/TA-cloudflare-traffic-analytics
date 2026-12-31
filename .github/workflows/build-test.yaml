@@ -93,6 +93,14 @@ jobs:
         with:
           check-vendored-python: require
 
+      - name: Runtime libraries are capped below the next major
+        run: python3 tests/ci/check_lib_caps.py
+
+      - name: Every Python entry point in the shipped tarball requires 3.13
+        # Reads dist/*.tar.gz, the file the release publishes: ucc-gen writes the REST
+        # handler stanzas at build time, so the source tree cannot show them.
+        run: python3 tests/ci/check_tarball_python.py dist/TA-cloudflare-traffic-analytics-*.tar.gz
+
   appinspect:
     name: quality-appinspect
     needs: [package, setup]
